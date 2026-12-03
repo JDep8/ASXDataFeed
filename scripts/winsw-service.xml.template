@@ -1,0 +1,17 @@
+<service>
+  <id>ASXDataFeedService</id>
+  <name>ASX Data Feed API</name>
+  <description>Personal authenticated ASX end-of-day data API.</description>
+  <executable>__PROJECT_ROOT__\.venv\Scripts\asx-data-feed.exe</executable>
+  <arguments>serve</arguments>
+  <workingdirectory>__PROJECT_ROOT__</workingdirectory>
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <logpath>__PROJECT_ROOT__\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>8</keepFiles>
+  </log>
+</service>
