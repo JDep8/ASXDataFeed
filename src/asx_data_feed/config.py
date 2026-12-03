@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _load_dotenv(path: Path = Path(".env")) -> None:
+    """Load a minimal .env file without overriding process environment values."""
+    if not path.exists():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    api_token: str
+    database_path: Path
+    provider: str
+    symbols: tuple[str, ...]
+    host: str
+    port: int
+    log_level: str
+    eodhd_api_token: str | None
+    eodhd_base_url: str
+
+    @classmethod
+    def from_env(cls, *, load_dotenv: bool = True) -> Settings:
+        if load_dotenv:
+            _load_dotenv()
+        symbols = tuple(
+            symbol.strip().upper()
+            for symbol in os.getenv("ASX_SYMBOLS", "BHP.AU,CBA.AU,CSL.AU").split(",")
+            if symbol.strip()
+        )
+        provider = os.getenv("ASX_PROVIDER", "simulated").lower()
+        if provider not in {"simulated", "eodhd"}:
+            raise ValueError("ASX_PROVIDER must be 'simulated' or 'eodhd'")
+        return cls(
+            api_token=os.getenv("ASX_API_TOKEN", ""),
+            database_path=Path(os.getenv("ASX_DATABASE_PATH", "data/asx_data_feed.db")),
+            provider=provider,
+            symbols=symbols,
+            host=os.getenv("ASX_HOST", "127.0.0.1"),
+            port=int(os.getenv("ASX_PORT", "8000")),
+            log_level=os.getenv("ASX_LOG_LEVEL", "INFO").upper(),
+            eodhd_api_token=os.getenv("EODHD_API_TOKEN") or None,
+            eodhd_base_url=os.getenv("EODHD_BASE_URL", "https://eodhd.com/api").rstrip(
+                "/"
+            ),
+        )
+
+    def validate_api(self) -> None:
+        if len(self.api_token) < 24:
+            raise ValueError("ASX_API_TOKEN must be set to at least 24 characters")
+
+    def validate_provider(self) -> None:
+        if self.provider == "eodhd" and not self.eodhd_api_token:
+            raise ValueError("EODHD_API_TOKEN is required when ASX_PROVIDER=eodhd")
