@@ -112,3 +112,13 @@ py -3.11 -m venv .venv
 ```
 
 Tests do not call EODHD and do not require credentials.
+
+## Postman test collection
+
+The [`postman`](postman/) folder contains an importable collection and local environment. Seed four synthetic listing-age scenarios before running it:
+
+```powershell
+.\.venv\Scripts\asx-data-feed.exe seed-demo
+```
+
+The collection verifies a stock with more than 10 years of data, stocks with 5–10 and 3–5 years, a newly listed stock, and an invalid stock that must return HTTP 404. See [`postman/README.md`](postman/README.md) for setup instructions.

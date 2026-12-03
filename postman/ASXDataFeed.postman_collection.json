@@ -1,0 +1,223 @@
+{
+  "info": {
+    "_postman_id": "ca2fa87d-504f-4c93-b622-78909b28c463",
+    "name": "ASXDataFeed V1",
+    "description": "Local API checks using synthetic data only. Run the seed-demo command before this collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{apiToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "apiToken", "value": "" },
+    { "key": "longSymbol", "value": "LONG.AU" },
+    { "key": "mid8Symbol", "value": "MID8.AU" },
+    { "key": "mid4Symbol", "value": "MID4.AU" },
+    { "key": "newSymbol", "value": "NEW.AU" },
+    { "key": "invalidSymbol", "value": "INVALID.AU" }
+  ],
+  "item": [
+    {
+      "name": "Service",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health",
+            "description": "Unauthenticated local liveness check."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Service is healthy', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "List seeded symbols",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/symbols"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('All four demo symbols exist', () => {",
+                  "  const symbols = pm.response.json().items.map(item => item.symbol);",
+                  "  ['LONG.AU', 'MID8.AU', 'MID4.AU', 'NEW.AU'].forEach(symbol => pm.expect(symbols).to.include(symbol));",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Latest close",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/prices/{{longSymbol}}/latest"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Latest bar has a positive close', () => pm.expect(pm.response.json().close).to.be.above(0));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "CAGR history scenarios",
+      "item": [
+        {
+          "name": "Over 10 years - all periods available",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/returns/{{longSymbol}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('3, 5 and 10-year CAGR are available', () => {",
+                  "  const periods = Object.fromEntries(pm.response.json().periods.map(item => [item.years, item.available]));",
+                  "  pm.expect(periods[3]).to.be.true;",
+                  "  pm.expect(periods[5]).to.be.true;",
+                  "  pm.expect(periods[10]).to.be.true;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Between 5 and 10 years - 10 unavailable",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/returns/{{mid8Symbol}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Only 3 and 5-year CAGR are available', () => {",
+                  "  const periods = Object.fromEntries(pm.response.json().periods.map(item => [item.years, item.available]));",
+                  "  pm.expect(periods[3]).to.be.true;",
+                  "  pm.expect(periods[5]).to.be.true;",
+                  "  pm.expect(periods[10]).to.be.false;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Between 3 and 5 years - only 3 available",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/returns/{{mid4Symbol}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Only 3-year CAGR is available', () => {",
+                  "  const periods = Object.fromEntries(pm.response.json().periods.map(item => [item.years, item.available]));",
+                  "  pm.expect(periods[3]).to.be.true;",
+                  "  pm.expect(periods[5]).to.be.false;",
+                  "  pm.expect(periods[10]).to.be.false;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "New stock - no CAGR periods available",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/returns/{{newSymbol}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('All CAGR periods are explicitly unavailable', () => {",
+                  "  pm.response.json().periods.forEach(item => pm.expect(item.available).to.be.false);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid stock - not found",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/v1/returns/{{invalidSymbol}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Response explains that the stock was not found', () => {",
+                  "  pm.expect(pm.response.json().detail).to.eql('Symbol or price history not found');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

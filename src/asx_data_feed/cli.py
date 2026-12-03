@@ -10,6 +10,7 @@ import uvicorn
 
 from .config import Settings
 from .db import Database
+from .demo import seed_demo_database
 from .ingestion import build_provider, daily_window, default_history_start, ingest
 
 
@@ -22,6 +23,10 @@ def _parser() -> argparse.ArgumentParser:
     history.add_argument("--end", type=date.fromisoformat, default=date.today())
     daily = subparsers.add_parser("ingest-daily", help="Load missing daily EOD data")
     daily.add_argument("--date", type=date.fromisoformat, default=date.today())
+    demo = subparsers.add_parser(
+        "seed-demo", help="Create four synthetic listing-age test scenarios"
+    )
+    demo.add_argument("--date", type=date.fromisoformat, default=date.today())
     subparsers.add_parser("serve", help="Run the API server")
     subparsers.add_parser(
         "generate-token", help="Print a cryptographically secure API token"
@@ -43,6 +48,12 @@ def main(argv: list[str] | None = None) -> int:
     database.initialize()
     if args.command == "init-db":
         print(f"Initialized {database.path}")
+        return 0
+    if args.command == "seed-demo":
+        if settings.provider != "simulated":
+            raise SystemExit("seed-demo requires ASX_PROVIDER=simulated")
+        counts = seed_demo_database(database, args.date)
+        print(json.dumps({"provider": "simulated", "rows": counts}, indent=2))
         return 0
     if args.command == "serve":
         settings.validate_api()
