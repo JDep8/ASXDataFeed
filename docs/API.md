@@ -24,7 +24,7 @@ All are GET. Use exchange-qualified symbols such as BHP.AU, CBA.AU and CSL.AU. D
 | `/v1/prices/{symbol}/latest` | Latest stored daily bar. |
 | `/v1/prices/{symbol}/history` | Optional inclusive start/end. Limit defaults to 1000, maximum 5000. Returns symbol and items, oldest first. Does not queue backfill. For longer spans, use date windows. |
 | `/v1/refresh-status` | Managed-ingestion flag, latest market session, grouped job counts and recent quota records. |
-| `/dashboard` | Operations HTML, loopback only. |
+| `/dashboard` | Operations HTML on loopback or via the optional dashboard-specific Cloudflare browser login. |
 | `/docs`, `/openapi.json` | Local interactive docs and parameters. Dynamic response bodies are documented here. |
 
 ## Snapshot payload
@@ -52,7 +52,7 @@ Dividend cash equals units held multiplied by amount_per_share, in the event cur
 - 200 means a snapshot is usable. Check history status and individual freshness fields before presenting missing data as complete.
 - 202 means the symbol is known with no stored bars yet. Keep the original request parameters and poll again using retry_after_seconds, currently 60 when supplied. Use bounded backoff.
 - 401 means the origin rejected authentication. 403 or an Access login response usually indicates a credential or policy issue at the edge. Check status and Content-Type before JSON parsing.
-- 404 means unknown symbol or no stored bars in the requested range. Requests forwarded to the local-only dashboard also get rejected by the origin.
+- 404 means unknown symbol or no stored bars in the requested range. The dashboard also returns 404 when its dedicated browser assertion is missing or invalid.
 - 422 means invalid parameters. Retry network or 5xx failures with bounded backoff and jitter.
 
 Coverage states are complete, partial, pending and failed. A completed provider check can still leave a newer listing without sufficient history for a reference period. Display available data while missing history is pending.

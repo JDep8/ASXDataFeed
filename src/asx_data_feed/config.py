@@ -34,6 +34,7 @@ class Settings:
     quova_api_key: str = ""
     quova_monthly_credits: int = 2000
     managed_ingestion: bool = False
+    cloudflare_dashboard_audience: str = ""
 
     @classmethod
     def from_env(cls, *, load_dotenv: bool = True) -> Settings:
@@ -59,6 +60,7 @@ class Settings:
             quova_monthly_credits=int(os.getenv("QUOVA_MONTHLY_CREDITS", "2000")),
             managed_ingestion=os.getenv("ASX_MANAGED_INGESTION", "false").lower() == "true",
             cloudflare_access_issuer=os.getenv("ASX_CLOUDFLARE_ACCESS_ISSUER", "").rstrip("/"),
+            cloudflare_dashboard_audience=os.getenv("ASX_CLOUDFLARE_DASHBOARD_AUDIENCE", ""),
             cloudflare_access_audience=os.getenv("ASX_CLOUDFLARE_ACCESS_AUDIENCE", ""),
             eodhd_api_token=os.getenv("EODHD_API_TOKEN") or None,
             eodhd_base_url=os.getenv("EODHD_BASE_URL", "https://eodhd.com/api").rstrip(
@@ -79,6 +81,13 @@ class Settings:
                 and re.fullmatch(r"[a-f0-9]{64}", self.cloudflare_access_audience)
             ):
                 raise ValueError("Configure a Cloudflare Access team issuer and application AUD tag")
+
+        if self.cloudflare_dashboard_audience and (
+            not self.cloudflare_access_issuer
+            or not re.fullmatch(r"[a-f0-9]{64}", self.cloudflare_dashboard_audience)
+            or self.cloudflare_dashboard_audience == self.cloudflare_access_audience
+        ):
+            raise ValueError("Configure a distinct Cloudflare Access application AUD for the dashboard")
 
     def validate_provider(self) -> None:
         if self.provider == "eodhd" and not self.eodhd_api_token:

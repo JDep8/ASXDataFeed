@@ -107,10 +107,12 @@ def test_cloudflare_access_uses_signed_application_identity(tmp_path, monkeypatc
 
     issuer = "https://dailybars-test.cloudflareaccess.com"
     audience = "a" * 64
+    dashboard_audience = "b" * 64
     settings = replace(
         _settings(tmp_path / "access.db"),
         cloudflare_access_issuer=issuer,
         cloudflare_access_audience=audience,
+        cloudflare_dashboard_audience=dashboard_audience,
     )
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     monkeypatch.setattr(
@@ -133,3 +135,15 @@ def test_cloudflare_access_uses_signed_application_identity(tmp_path, monkeypatc
     assert request(claims, rsa.generate_private_key(public_exponent=65537, key_size=2048)).status_code == 401
     assert client.get(endpoint, headers={"Cf-Access-Client-Id": "unverified"}).status_code == 401
     assert client.get(endpoint, headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 200
+
+
+    def request_dashboard(payload):
+        assertion = jwt.encode(payload, private_key, algorithm="RS256")
+        return client.get("/dashboard", headers={"Cf-Access-Jwt-Assertion": assertion})
+
+    browser_claims = {**claims, "aud": [dashboard_audience], "email": "operator@example.com"}
+    assert request_dashboard(browser_claims).status_code == 200
+    assert request_dashboard({**browser_claims, "email": ""}).status_code == 404
+    assert request_dashboard({**browser_claims, "aud": [audience]}).status_code == 404
+    assert request(browser_claims).status_code == 401
+    assert client.get("/dashboard").status_code == 404

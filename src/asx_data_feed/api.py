@@ -44,24 +44,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else None
     )
 
+    def access_identity(assertion: str | None, audience: str) -> dict | None:
+        if access_keys is None or not assertion or not audience:
+            return None
+        try:
+            key = access_keys.get_signing_key_from_jwt(assertion)
+            return jwt.decode(
+                assertion, key.key, algorithms=["RS256"],
+                issuer=settings.cloudflare_access_issuer, audience=audience,
+                options={"require": ["iss", "aud", "exp"]},
+            )
+        except jwt.PyJWTError:
+            return None
+
     def authenticate(
         authorization: str | None = Header(default=None),
         cf_access_jwt_assertion: str | None = Header(default=None),
     ) -> None:
-        if access_keys is not None and cf_access_jwt_assertion:
-            try:
-                key = access_keys.get_signing_key_from_jwt(cf_access_jwt_assertion)
-                jwt.decode(
-                    cf_access_jwt_assertion,
-                    key.key,
-                    algorithms=["RS256"],
-                    issuer=settings.cloudflare_access_issuer,
-                    audience=settings.cloudflare_access_audience,
-                    options={"require": ["iss", "aud", "exp"]},
-                )
-                return
-            except jwt.PyJWTError:
-                pass
+        if access_identity(cf_access_jwt_assertion, settings.cloudflare_access_audience):
+            return
         scheme, _, token = (authorization or "").partition(" ")
         valid = scheme.lower() == "bearer" and hmac.compare_digest(
             token.encode("utf-8"), settings.api_token.encode("utf-8")
@@ -108,13 +109,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/dashboard", include_in_schema=False)
     def dashboard(request: Request) -> HTMLResponse:
-        if (
-            not request.client
-            or request.client.host not in {"127.0.0.1", "::1"}
-            or request.url.hostname not in {"127.0.0.1", "localhost", "::1"}
-            or "cf-ray" in request.headers
-        ):
-            raise HTTPException(status_code=404)
+        local = (
+            request.client is not None
+            and request.client.host in {"127.0.0.1", "::1"}
+            and request.url.hostname in {"127.0.0.1", "localhost", "::1"}
+            and "cf-ray" not in request.headers
+        )
+        if not local:
+            identity = access_identity(
+                request.headers.get("cf-access-jwt-assertion"),
+                settings.cloudflare_dashboard_audience,
+            )
+            if not identity or not identity.get("email"):
+                raise HTTPException(status_code=404)
         return HTMLResponse(
             render_dashboard(warehouse, database.path, quova_limit=settings.quova_monthly_credits),
             headers={"Cache-Control": "no-store"},

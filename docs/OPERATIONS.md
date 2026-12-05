@@ -4,7 +4,8 @@
 
 - Host and checkout: HOMESERVER, C:/ASXDataFeed/ASXDataFeed
 - External API: https://api.dailybars.com.au
-- Private dashboard: http://127.0.0.1:8000/dashboard on HOMESERVER
+- Local dashboard: http://127.0.0.1:8000/dashboard on HOMESERVER
+- Optional remote dashboard: https://api.dailybars.com.au/dashboard (Cloudflare browser sign-in)
 - Runtime: Python 3.11+, FastAPI/Uvicorn, SQLite in WAL mode
 - Windows services: ASXDataFeedService (WinSW) and Cloudflared (tunnel dailybars-asxdatafeed)
 - Network path: Cloudflare Access Service Auth -> tunnel -> http://127.0.0.1:8000
@@ -39,3 +40,18 @@ The worker queues demand-ranked history during 23:00–23:54 UTC. An earlier exp
 Check the dashboard for last session, worker heartbeat, and provider status. Task logs are logs/market-<command>-<date>.log. The active database is configured by ASX_DATABASE_PATH. The backup command writes under the database parent directory. Restore into a fresh location from a checked backup, while the API is stopped and jobs are paused, then repoint the app, restart and compare the last session and live snapshots. Preserve the original database and its sidecar files during recovery.
 
 A public 403 or login response points to Access. For a public origin error, check the loopback health endpoint, API and connector first. Keep the origin on loopback. Keep credentials, databases, logs, service binaries, generated host configuration and provider responses outside Git. Restart the API after changing startup settings. The task process reads configuration afresh each invocation.
+
+
+## Optional remote dashboard
+
+Create a separate Cloudflare Access self-hosted application scoped to
+`api.dailybars.com.au/dashboard`. Use an Allow policy with only the operator's
+exact email and enable the One-time PIN identity provider. Keep the API
+hostname's existing service-auth application in place. Save the dashboard
+application AUD as ASX_CLOUDFLARE_DASHBOARD_AUDIENCE in the local .env and
+restart ASXDataFeedService in elevated PowerShell. The dashboard requires a
+signed browser identity for its own audience. The loopback dashboard still works.
+
+Confirm an unauthenticated visit prompts for login, an approved browser login
+returns the dashboard, and API service-token calls still work. To disable remote
+dashboard access, remove its audience setting and restart the API service.

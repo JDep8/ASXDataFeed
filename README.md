@@ -11,4 +11,4 @@ FastAPI and SQLite service for ASX prices, reference prices, dividends, and inge
 | Setup, monitoring and recovery | [Windows runbook](docs/OPERATIONS.md) |
 | Example requests | [Postman suites](postman/README.md) |
 
-The external API uses Cloudflare Access service authentication. The dashboard is available on loopback only.
+The external API uses Cloudflare Access service authentication. Remote dashboard access can be enabled with a dedicated Cloudflare Access browser policy.
