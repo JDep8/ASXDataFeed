@@ -1,8 +1,8 @@
-# DailyBars v1 API
+# DailyBars API v1
 
 ## Authentication
 
-Use https://api.dailybars.com.au from the application backend. Send CF-Access-Client-Id and CF-Access-Client-Secret headers on every request. Keep both in the backend secret store. Cloudflare forwards an assertion whose signature, issuer, audience and expiry DailyBars verifies. The external client needs only the two Cloudflare headers. On HOMESERVER, use http://127.0.0.1:8000 with Authorization: Bearer <ASX_API_TOKEN> on /v1 routes. Provider credentials stay on the server.
+Use https://api.dailybars.com.au from your application backend. Send CF-Access-Client-Id and CF-Access-Client-Secret on every request. Store both as backend secrets.
 
 ```powershell
 $headers = @{
@@ -18,14 +18,12 @@ All are GET. Use exchange-qualified symbols such as BHP.AU, CBA.AU and CSL.AU. D
 
 | Route | Contract |
 | --- | --- |
-| `/health` | Liveness and version. The local endpoint needs no credentials. Test a protected data route separately. |
-| `/v1/symbols` | Local inventory in items. Fields include symbol, name, exchange, currency, active, first_date, last_date and price_count. |
+| `/health` | Liveness and version. Use the same credentials as the other endpoints. |
+| `/v1/symbols` | Instrument inventory in items. Fields include symbol, name, exchange, currency, active, first_date, last_date and price_count. |
 | `/v1/returns/{symbol}` | Primary app endpoint. Returns the latest close, reference prices, dividends, listing and freshness. Optional start includes stored trading days through today. Optional include_delayed_quote=true requests a separate delayed observation. |
 | `/v1/prices/{symbol}/latest` | Latest stored daily bar. |
 | `/v1/prices/{symbol}/history` | Optional inclusive start/end. Limit defaults to 1000, maximum 5000. Returns symbol and items, oldest first. Does not queue backfill. For longer spans, use date windows. |
 | `/v1/refresh-status` | Managed-ingestion flag, latest market session, grouped job counts and recent quota records. |
-| `/dashboard` | Operations HTML on loopback or via the optional dashboard-specific Cloudflare browser login. |
-| `/docs`, `/openapi.json` | Local interactive docs and parameters. Dynamic response bodies are documented here. |
 
 ## Snapshot payload
 
@@ -52,7 +50,13 @@ Dividend cash equals units held multiplied by amount_per_share, in the event cur
 - 200 means a snapshot is usable. Check history status and individual freshness fields before presenting missing data as complete.
 - 202 means the symbol is known with no stored bars yet. Keep the original request parameters and poll again using retry_after_seconds, currently 60 when supplied. Use bounded backoff.
 - 401 means the origin rejected authentication. 403 or an Access login response usually indicates a credential or policy issue at the edge. Check status and Content-Type before JSON parsing.
-- 404 means unknown symbol or no stored bars in the requested range. The dashboard also returns 404 when its dedicated browser assertion is missing or invalid.
+- 404 means unknown symbol or no stored bars in the requested range.
 - 422 means invalid parameters. Retry network or 5xx failures with bounded backoff and jitter.
 
 Coverage states are complete, partial, pending and failed. A completed provider check can still leave a newer listing without sufficient history for a reference period. Display available data while missing history is pending.
+
+## Postman
+
+Import the DailyBars External collection and environment. Select the environment and fill cfAccessClientId and cfAccessClientSecret. The HTTPS base URL is prefilled. Start with Symbol snapshot for BHP.AU.
+
+See the [field reference](API-FIELDS.md) for field meanings, units and availability.
