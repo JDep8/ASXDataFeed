@@ -125,6 +125,9 @@ def test_dashboard_shows_source_checks_and_isolated_failures(tmp_path):
 
     page = render_dashboard(store, database.path)
     assert "Research sources" in page
+    assert "Connections at a glance" in page
+    assert "ABS<small>Connected</small>" in page
+    assert "GLEIF<small>1 failed</small>" in page
     assert "ABS" in page and "Connected" in page
     assert "GLEIF" in page and "1 failed" in page
     assert "Shorted" in page and "Not integrated" in page

@@ -33,6 +33,15 @@ button:hover{background:#1d4a43}button:focus-visible{outline:2px solid var(--acc
 border-radius:999px;padding:3px 9px;font-size:12px;font-weight:650;white-space:nowrap}
 .tag::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .ok{color:var(--accent)}.warn{color:var(--amber)}.bad{color:var(--red)}.neutral{color:var(--dim)}
+.connection-overview{padding:14px 0;border-bottom:1px solid var(--line)}
+.connection-overview h2{margin-bottom:9px}
+.connection-lights{display:flex;flex-wrap:wrap;gap:7px}
+.connection-light{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);
+border-radius:8px;padding:6px 9px;font-size:12px;font-weight:700;white-space:nowrap}
+.connection-light::before{content:"";width:9px;height:9px;border-radius:50%;background:currentColor;
+box-shadow:0 0 9px currentColor}
+.connection-light small{font-size:10px;font-weight:500;color:var(--dim)}
+.connection-legend{margin-top:7px;font-size:11px;color:var(--dim)}
 .overview{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px 0}
 .metric,.panel{border:1px solid var(--line);background:var(--panel);border-radius:13px}
 .metric{padding:16px 17px;min-width:0}.metric:first-child{border-top:2px solid var(--accent)}
@@ -78,22 +87,6 @@ JOB_NAMES = {
 }
 
 RESEARCH_SOURCES = (
-    (
-        "Quova",
-        (
-            "profiles",
-            "corporate-actions",
-            "metrics",
-            "sessions",
-            "earnings",
-            "annual:%",
-            "half:%",
-            "ttm:%",
-            "quarterly:%",
-        ),
-        "QUOVA_API_KEY",
-        26 * 3600,
-    ),
     ("OpenFIGI", ("figi",), None, 90 * 86400),
     ("GLEIF", ("gleif",), None, 90 * 86400),
     ("SEC EDGAR", ("sec",), "SEC_CONTACT_EMAIL", 30 * 86400),
@@ -117,6 +110,13 @@ def _tag(label: str, tone: str) -> str:
     return f'<span class="tag {tone}">{html.escape(label)}</span>'
 
 
+def _connection_light(label: str, state: str, tone: str, detail: str = "") -> str:
+    return (
+        f'<span class="connection-light {tone}" title="{html.escape(detail, quote=True)}">'
+        f"{html.escape(label)}<small>{html.escape(state)}</small></span>"
+    )
+
+
 def _metric(label: str, value: str, detail: str) -> str:
     return (
         f'<div class="metric"><dt>{html.escape(label)}</dt>'
@@ -132,28 +132,36 @@ def _line(label: str, value: str) -> str:
 
 
 def _provider(label: str, checked: float, data: dict, max_age: int) -> str:
-    if not checked:
-        state = _tag("Awaiting check", "neutral")
-    elif not data.get("ok"):
-        state = _tag("Check failed", "bad")
-    elif time.time() - checked > max_age:
-        state = _tag("Check overdue", "warn")
-    else:
-        state = _tag("Connected", "ok")
+    state, tone, _ = _provider_state(checked, data, max_age)
     note = data.get("error") or _timestamp(checked)
     return (
-        f'<div class="list-row"><h3>{label}</h3>{state}</div>'
+        f'<div class="list-row"><h3>{label}</h3>{_tag(state, tone)}</div>'
         f'<p class="detail provider-note">{html.escape(note)}</p>'
     )
 
 
-def _research_health(store: Warehouse) -> str:
-    """Show source checks without making the dashboard call external providers."""
-    rows = []
+def _provider_state(checked: float, data: dict, max_age: int) -> tuple[str, str, str]:
+    if not checked:
+        return "Awaiting check", "neutral", "No successful check recorded"
+    if not data.get("ok"):
+        return "Failed", "bad", data.get("error") or "Last check failed"
+    if time.time() - checked > max_age:
+        return "Overdue", "warn", f"Last successful check: {_timestamp(checked)}"
+    return "Connected", "ok", f"Last successful check: {_timestamp(checked)}"
+
+
+def _research_health(store: Warehouse) -> tuple[str, str]:
+    """Return detailed rows and glanceable lights from stored checks only."""
+    rows, lights = [], []
     with store.database.connect() as conn:
         for label, kinds, required_key, max_age in RESEARCH_SOURCES:
             if required_key and not os.getenv(required_key):
                 rows.append(_line(label, "Not configured"))
+                lights.append(
+                    _connection_light(
+                        label, "Not configured", "warn", f"Missing {required_key}"
+                    )
+                )
                 continue
             clauses = []
             params = []
@@ -175,26 +183,47 @@ def _research_health(store: Warehouse) -> str:
             ).fetchone()[0]
             checked = cache["checked"] or 0
             if failures:
-                state = _tag(f"{failures} failed", "bad")
+                label_state, tone = f"{failures} failed", "bad"
             elif checked and time.time() - checked <= max_age:
-                state = _tag("Connected", "ok")
+                label_state, tone = "Connected", "ok"
             elif checked:
-                state = _tag("Check overdue", "warn")
+                label_state, tone = "Overdue", "warn"
             elif cache["count"]:
-                state = _tag("Checked", "ok")
+                label_state, tone = "Checked", "ok"
             else:
-                state = _tag("Awaiting check", "neutral")
+                label_state, tone = "Not checked", "neutral"
+            detail = f"Last check: {_timestamp(checked)} · {failures} failed jobs"
+            if failures:
+                detail += "; one or more requests failed"
+            lights.append(_connection_light(label, label_state, tone, detail))
+            state = _tag(label_state, tone)
             rows.append(
                 f'<div class="list-row"><h3>{html.escape(label)}</h3>{state}</div>'
                 f'<p class="detail provider-note">Last check: {html.escape(_timestamp(checked))}</p>'
             )
-    rows.append(
-        _line("Shorted", "Not integrated · API access and caching terms need approval")
+    lights.append(
+        _connection_light(
+            "Shorted", "Not integrated", "neutral", "Not an active connection"
+        )
     )
-    rows.append(
-        _line("Manual company and fund imports", "Available · awaiting uploaded data")
+    imports = store.database.connect
+    with imports() as conn:
+        imported = conn.execute(
+            "SELECT count(*) FROM sync_cache WHERE kind LIKE 'import:%'"
+        ).fetchone()[0]
+    import_state, import_tone = ("Loaded", "ok") if imported else ("No data", "warn")
+    lights.append(
+        _connection_light(
+            "Fund imports", import_state, import_tone, f"{imported} imported sections"
+        )
     )
-    return "".join(rows)
+    rows.append(_line("Shorted", "Not integrated"))
+    rows.append(
+        _line(
+            "Manual company and fund imports", "Loaded" if imported else "Awaiting data"
+        )
+    )
+    return "".join(rows), "".join(lights)
 
 
 def _quota(label: str, used: int, limit: int, cycle: str, period: str) -> str:
@@ -213,6 +242,9 @@ def render_dashboard(
     now = datetime.now(SYDNEY)
     free = disk_usage(database.resolve().parent).free / 1024**3
     sections = ""
+    connection_lights = _connection_light(
+        "API", "Online", "ok", "Dashboard request is being served"
+    )
     metrics = _metric("Operating mode", "Unmanaged", "API is responding")
     if store:
         refreshed, session = store.cached("latest_session", "AU")
@@ -262,7 +294,16 @@ def render_dashboard(
         provider_html = _provider(
             "EODHD", *store.cached("provider_status", "eodhd"), 20 * 60
         ) + _provider("Quova", *store.cached("provider_status", "quova"), 26 * 3600)
-        research_html = _research_health(store)
+        source_rows, source_lights = _research_health(store)
+        eodhd_state = _provider_state(
+            *store.cached("provider_status", "eodhd"), 20 * 60
+        )
+        quova_state = _provider_state(
+            *store.cached("provider_status", "quova"), 26 * 3600
+        )
+        connection_lights += _connection_light("EODHD", *eodhd_state)
+        connection_lights += _connection_light("Quova", *quova_state)
+        connection_lights += source_lights
         operation_html = (
             _line("Last full market refresh", _timestamp(refreshed))
             + _line("Last worker completion", _timestamp(worker_time))
@@ -311,7 +352,7 @@ def render_dashboard(
         sections = (
             '<div class="layout"><div class="stack">'
             f'<section class="panel"><h2>Provider health</h2>{provider_html}{operation_html}</section>'
-            f'<section class="panel"><h2>Research sources</h2><p class="detail provider-note">Latest stored source check; a failed source is isolated from other API sections.</p>{research_html}</section>'
+            f'<section class="panel"><h2>Research sources</h2><p class="detail provider-note">Latest stored source check; a failed source is isolated from other API sections.</p>{source_rows}</section>'
             '<section class="panel"><h2>Recent ASX sessions</h2>'
             '<p class="detail">Daily bars saved in each full market refresh</p>'
             f'<div class="chart">{"".join(chart) or "Awaiting first session"}</div></section>'
@@ -327,6 +368,9 @@ def render_dashboard(
         '<header><div><h1>DailyBars</h1><p class="subtitle">ASX data operations</p></div>'
         f'<div class="controls">{_tag("API online", "ok")}'
         '<form method="get"><button>Refresh dashboard</button></form></div></header>'
+        f'<section class="connection-overview"><h2>Connections at a glance</h2>'
+        f'<div class="connection-lights">{connection_lights}</div>'
+        '<p class="connection-legend">Green = recent successful check · amber = not checked, overdue or missing setup · red = failed. Status uses recorded checks, not a live probe.</p></section>'
         f'<dl class="overview">{metrics}</dl>{sections}'
         f"<footer>HOMESERVER · Sydney time · Viewed {_timestamp(now.timestamp())}</footer>"
         "</main></body></html>"

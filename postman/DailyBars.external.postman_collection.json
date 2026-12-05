@@ -64,7 +64,7 @@
               "pm.test('HTTP status', () => pm.expect([200,202]).to.include(pm.response.code));",
               "pm.test('Response contract', () => {",
               "    const body = pm.response.json();",
-              "    if (pm.response.code === 202) { pm.expect(body.history).to.be.an('object'); } else { pm.expect(body.data_source).to.eql('eodhd'); pm.expect(body.latest_close).to.be.a('number'); pm.expect(body.periods.map(p => p.years)).to.eql([3, 5, 10]); }",
+              "    if (pm.response.code === 202) { pm.expect(body.history).to.be.an('object'); } else { pm.expect(body.latest_close).to.be.a('number'); pm.expect(body.periods.map(p => p.years)).to.eql([3, 5, 10]); }",
               "});"
             ]
           }

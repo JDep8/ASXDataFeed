@@ -27,15 +27,42 @@ All are GET. Use exchange-qualified symbols such as BHP.AU, CBA.AU and CSL.AU. D
 | `/v1/prices/{symbol}/history` | Optional inclusive start/end. Limit defaults to 1000, maximum 5000. Returns symbol and items, oldest first. Does not queue backfill. For longer spans, use date windows. |
 | `/v1/refresh-status` | Managed-ingestion flag, latest market session, grouped job counts and recent quota records. |
 
-For a symbol integration, call **Symbol snapshot**, then **Company financials** and **Research and enrichment** when those fields are needed. Each response reports section-level availability and freshness. A request can queue stale provider data; use its cached values while a section is `pending` or `stale`, and poll later. Unknown mappings and unsupported provider products remain explicitly marked rather than inferred.
+For a symbol integration, call **Symbol snapshot**, then **Company financials** and **Research and enrichment** when those fields are needed. Each response reports section-level availability and freshness. A request can queue stale data; use its cached values while a section is `pending` or `stale`, and poll later. Unknown mappings and unavailable sections remain explicitly marked rather than inferred.
 
 ### Financial statement fields
 
-The financial response contains `symbol`, `profile`, `period`, `statements` (`income`, `balance`, `cash_flow`) and `ratios`. Each statement has its own `status`, `source`, `checked_at`, and optional `data.periods`. A period contains the provider's `fiscalYear`, `fiscalPeriod`, `periodEnd`, `currency` and `values` array of `{lineItem, value}` records. Period selection accepts `annual`, `half`, `ttm` or `quarterly`. Provider coverage varies by instrument and reporting period. The derived ratios include net debt, debt/equity, cash conversion, dividend payout, interest coverage, margins, year-over-year growth, book value per share and (when dates, currency and share basis align) valuation ratios such as P/E, price/book and free-cash-flow yield. Null means unavailable or not safely comparable.
+The financial response contains `symbol`, `profile`, `period`, `statements` (`income`, `balance`, `cash_flow`) and `ratios`. Each statement has its own `status`, optional `source` label, `checked_at`, and optional `data.periods`. A period contains `fiscalYear`, `fiscalPeriod`, `periodEnd`, `currency` and a `values` array of `{lineItem, value}` records. Period selection accepts `annual`, `half`, `ttm` or `quarterly`. Coverage varies by instrument and reporting period. The derived ratios include net debt, debt/equity, cash conversion, dividend payout, interest coverage, margins, year-over-year growth, book value per share and (when dates, currency and share basis align) valuation ratios such as P/E, price/book and free-cash-flow yield. Null means unavailable or not safely comparable.
 
 ### Research fields
 
-Each research section carries `status`; populated results can include `data`, `source`, `checked_at`, and refresh metadata. Sections include `profiles`, `corporate-actions`, `metrics`, `sessions`, `earnings_calendar`, `figi`, `gleif`, `sec`, `news`, `trials`, `asic`, `nport`, `asx_fund`, `emissions`, `ato`, `abs`, `rba`, `commodities`, `issuer_metrics`, and `holdings`. `shorted` explicitly reports `not_integrated`. Sections report `not_configured`, `missing_mapping_or_configuration`, `awaiting_import`, `unavailable`, `pending`, `stale`, `failed` or `ready` where applicable. Manual imports retain their source and as-of date. ATO and emissions name matches are candidates only and are not identity-verified.
+Each research section carries `status`; populated results can include `data`, an optional `source` label, `checked_at`, and refresh metadata. Sections include `profiles`, `corporate-actions`, `metrics`, `sessions`, `earnings_calendar`, `figi`, `gleif`, `sec`, `news`, `trials`, `asic`, `nport`, `asx_fund`, `emissions`, `ato`, `abs`, `rba`, `commodities`, `issuer_metrics`, and `holdings`. `shorted` explicitly reports `not_integrated`. Sections report `not_configured`, `missing_mapping_or_configuration`, `awaiting_import`, `unavailable`, `pending`, `stale`, `failed` or `ready` where applicable. Imported records retain their `as_of` date. Some public-record and name-based matches are candidates only and are not identity-verified.
+
+## Coverage and operational answers
+
+### 2. Instrument coverage
+
+The configured inventory is the Australian `.AU` listing universe. On 6 December 2026 it contained 2,421 listings: 1,878 common stocks, 486 ETFs, 18 funds, 37 notes and 2 preferred stocks. The price database contained 1,960 symbols at that check. LICs do not have a separate classification here; an LIC may appear under common stock. Other countries and exchanges are not included in the scheduled ingestion.
+
+The scheduled listing inventory contains current listings. Historical prices already stored for a symbol remain queryable if that symbol later leaves the inventory, but DailyBars does not build a complete delisted-symbol catalogue or guarantee that an unobserved delisted symbol can be requested. Renames, mergers and ticker changes are not reconciled into a common security history. A new code is a separate symbol unless the caller or a future mapping feed explicitly connects it.
+
+### 3. Franking completeness
+
+Missing franking data remains `null`; it is never treated as zero or as fully franked. In the local sample checked on 6 December 2026, 67 stored historical dividend events had neither `franked_percent` nor `franking_credit_per_share` in their base records. Eight separately enriched events had `franked_percent` on all eight, while four of those eight lacked `franking_credit_per_share`. Only one of the 67 historical events had a matching enrichment record. This is a small, uneven sample across a few symbols, not an ASX-wide missing-rate estimate. The API cannot currently promise how often franking values will be available for a particular symbol.
+
+### 4. Limits and quotas
+
+| Limit | Current setting |
+| --- | --- |
+| DailyBars caller requests | No application-level per-client rate limit is currently configured. Authentication and any gateway policy still apply. |
+| Daily market-data account | The account dashboard showed 100,000 weighted calls per day; the worker reads the account's current limit at startup. The allowance resets at 00:00 GMT. A whole-market daily bulk request costs 100 calls. |
+| Worker reserve | The worker preserves 100 calls during ordinary operation and 1,000 calls during the backfill window. It also caps tracked market-data requests at 300 per minute. |
+| Supplemental data budget | Configured at 2,000 credits per month, with a 10-request-per-minute worker cap. The scheduler reserves one quarter of that monthly budget for dividend updates. |
+
+The Dashboard and `/v1/refresh-status` expose tracked usage and queue state. External quotas can change with account plans; the live account limit is read when the worker starts. Shared public datasets can also apply their own limits.
+
+### 5. First history backfill for a new symbol
+
+The worker checks its queue every five minutes. With an empty queue, a new request should be picked up on the next worker cycle, usually within five minutes. The first history job requests the ten-year daily series in one history request; missing past distributions can require a separate request. The project does not yet record a reliable per-symbol completion-time history, so there is no measured completion SLA. Queue depth, response time and quota deferrals can make completion take longer. Until the first bars exist, the API returns `202`; when bars exist but requested history is incomplete, it returns the available data with a partial or pending history status. Poll using `retry_after_seconds` and bounded backoff. Other enrichment sections are queued independently and do not delay the price-history response.
 
 ## Snapshot payload
 
@@ -44,10 +71,10 @@ Each research section carries `status`; populated results can include `data`, `s
 | symbol, symbol_name, listing, exchange, currency, active | Identity. Listing can include country, instrument type, venue and ISIN. |
 | as_of, latest_close, latest_quote | Actual latest trading date, raw close and OHLCV bar. A bar includes adjusted_close, dividend, split_ratio, source and ingested_at. |
 | symbol_updated_at, latest_price_ingested_at, latest_price_age_days | Symbol metadata update time, bar ingestion time and calendar age of the bar. Use as_of for the market date. |
-| first_price_date, price_count, data_source | Stored coverage and provider. |
+| first_price_date, price_count, data_source | Stored coverage and a technical data-series label. |
 | periods | 3-, 5-, and 10-year records. Each includes years, target_date and available. Available records have start_date, end_date, start_close, end_close, split_adjusted_start_close, start_adjusted_close and end_adjusted_close. The start is the first stored session from the anniversary through ten days after it. No CAGR is calculated. |
 | splits | Observed split dates and ratios. |
-| dividends.past | Cash events with date, amount_per_share, payment date and currency when supplied, and matched franking fields where available. For EODHD use these events rather than the daily bar dividend field. |
+| dividends.past | Cash events with date, amount_per_share, payment date and currency when supplied, and matched franking fields where available. Use these dated events as the canonical distribution list. |
 | dividends.expected | Null until forward data is available, otherwise source and items. Live items represent announced or confirmed events payable today or later. An empty array means no qualifying events were returned. |
 | freshness | Per-section checked_at, status, and optional job_id/message. Statuses include ready, stale, pending, failed and not_configured. Stale cached data can still be present. |
 | market_snapshot | Nullable bulk fields for the latest bar date. Fields include MarketCapitalization, Beta, ema_50d, ema_200d, hi_250d, lo_250d and avgvol_14d/50d/200d. |
@@ -65,7 +92,7 @@ Dividend cash equals units held multiplied by amount_per_share, in the event cur
 - 404 means unknown symbol or no stored bars in the requested range.
 - 422 means invalid parameters. Retry network or 5xx failures with bounded backoff and jitter.
 
-Coverage states are complete, partial, pending and failed. A completed provider check can still leave a newer listing without sufficient history for a reference period. Display available data while missing history is pending.
+Coverage states are complete, partial, pending and failed. A completed refresh can still leave a newer listing without sufficient history for a reference period. Display available data while missing history is pending.
 
 ## Postman
 
