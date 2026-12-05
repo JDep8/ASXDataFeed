@@ -10,10 +10,12 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, sta
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from . import enrichment
+from .benchmarks import BENCHMARKS
 from .config import Settings
 from .dashboard import render_dashboard
 from .db import Database
 from .demo import DEMO_SYMBOL_NAMES
+from .dividends import enriched_dividends
 from .market_sync import freshness, sydney_now
 from .providers.eodhd import EodhdProvider, ProviderError
 from .providers.simulated import SimulatedProvider
@@ -92,8 +94,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"items": database.list_symbols()}
 
     @app.get("/v1/prices/{symbol}/latest", dependencies=[Depends(authenticate)])
-    def latest(symbol: str) -> dict:
-        row = database.latest_bar(symbol)
+    def latest(symbol: str, as_of: date | None = None) -> dict:
+        row = database.latest_linked_bar(symbol, as_of)
         if not row:
             raise HTTPException(
                 status_code=404, detail="Symbol or price history not found"
@@ -106,15 +108,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         start: date | None = None,
         end: date | None = None,
         limit: int = Query(default=1000, ge=1, le=5000),
+        as_of: date | None = None,
     ) -> dict:
         if start and end and end < start:
             raise HTTPException(status_code=422, detail="end must be on or after start")
-        items = database.history(symbol, start, end, limit)
+        items = database.linked_history(symbol, start, end, limit, as_of)
         if not items:
             raise HTTPException(
                 status_code=404, detail="Symbol or price history not found"
             )
         return {"symbol": symbol.upper(), "items": items}
+
+    @app.get(
+        "/v1/symbols/{symbol}/corporate-actions", dependencies=[Depends(authenticate)]
+    )
+    def corporate_actions(symbol: str) -> dict:
+        ticker = symbol.upper()
+        events = database.listing_events(ticker)
+        if not events and not database.symbol_metadata(ticker):
+            raise HTTPException(status_code=404, detail="Symbol not found")
+        reviews = (
+            [
+                notice
+                for kind in ("merger_review", "listing_review")
+                for notice in warehouse.cached(kind, ticker)[1].get("notices", [])
+            ]
+            if warehouse
+            else []
+        )
+        return {
+            "symbol": ticker,
+            "items": events,
+            "review_candidates": reviews,
+            "inventory_review": warehouse.cached("inventory_review", ticker)[1] or None
+            if warehouse
+            else None,
+        }
 
     @app.get("/dashboard", include_in_schema=False)
     def dashboard(request: Request) -> HTMLResponse:
@@ -190,6 +219,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         symbol: str,
         start: date | None = None,
         include_delayed_quote: bool = Query(default=False),
+        as_of: date | None = None,
     ):
         today = sydney_now().date() if warehouse else date.today()
         if start and start > today:
@@ -197,7 +227,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=422, detail="start must be today or earlier"
             )
         ticker = symbol.upper()
-        rows = database.all_history(ticker)
+        rows = database.linked_history(ticker, as_of=as_of)
+        benchmark = ticker in BENCHMARKS
         listing = (
             warehouse.cached("universe", "AU")[1].get(ticker) if warehouse else None
         )
@@ -226,12 +257,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for bar in rows
             if bar["dividend"] > 0 and bar["trading_date"] <= today.isoformat()
         ]
-        if source == "eodhd":
-            past_dividends = database.dividend_history(ticker)
-            if warehouse:
-                checked, saved = warehouse.cached("dividends", ticker)
-                if checked:
-                    past_dividends = saved["events"]
+        if source == "eodhd" and not benchmark:
+            past_dividends = []
+            for alias, lower, upper in database.linked_intervals(ticker, as_of):
+                events = database.dividend_history(alias)
+                if warehouse:
+                    checked, saved = warehouse.cached("dividends", alias)
+                    if checked:
+                        events = saved["events"]
+                    historic = warehouse.cached("quova_history", alias)[1]
+                    recent = warehouse.cached("quova", alias)[1]
+                    events = enriched_dividends(
+                        events, historic.get("events", recent.get("events", [])), today
+                    )
+                past_dividends.extend(e for e in events if lower <= e["date"] < upper)
+            past_dividends.sort(key=lambda event: event["date"])
         forecast_end = today + timedelta(days=365)
         expected_dividends = None
         if settings.provider == "simulated" and source == "simulated":
@@ -247,7 +287,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     if bar.dividend > 0
                 ],
             }
-        if warehouse:
+        if warehouse and not benchmark:
             quova_checked, quova = warehouse.cached("quova", ticker)
             if quova_checked:
                 quova_events = quova["events"]
@@ -261,39 +301,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         and event["status"] in {"announced", "confirmed"}
                     ],
                 }
-                details = {
-                    (
-                        event["ex_date"],
-                        event["currency"],
-                        event["amount_per_share"],
-                    ): event
-                    for event in quova_events
-                    if event["status"] != "cancelled"
-                }
-                past_dividends = [
-                    {
-                        **event,
-                        **{
-                            field: details.get(
-                                (
-                                    event["date"],
-                                    event["currency"],
-                                    event["amount_per_share"],
-                                ),
-                                {},
-                            ).get(field)
-                            for field in (
-                                "franked_percent",
-                                "franking_credit_per_share",
-                                "drp",
-                                "tax_rate_percent",
-                                "conduit_foreign_income",
-                                "type",
-                            )
-                        },
-                    }
-                    for event in past_dividends
-                ]
         result = {
             "symbol": ticker,
             "symbol_name": name,
@@ -323,7 +330,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
             **historical_price_periods(rows),
         }
-        if warehouse:
+        if warehouse and not benchmark:
             result["freshness"] = freshness(
                 warehouse, ticker, include_delayed_quote, bool(settings.quova_api_key)
             )
@@ -340,7 +347,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             result["behind_latest_session"] = (
                 result["as_of"] < session if session else None
             )
-        if include_delayed_quote:
+        if include_delayed_quote and not benchmark:
             result["delayed_quote"] = None
             if warehouse:
                 result["delayed_quote"] = (
@@ -367,7 +374,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "count": len(items),
                 "items": items,
             }
-        if warehouse:
+        if warehouse and not benchmark:
             available = bool(result["history"]["items"]) if start else bool(rows)
             state = warehouse.history_state(ticker, start, available, result["as_of"])
             if start:
@@ -381,6 +388,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         if state["status"] == "complete"
                         else state["status"]
                     )
+        if benchmark:
+            result["reference_history"] = {
+                "status": "complete",
+                "available_from": rows[0]["trading_date"],
+                "available_through": result["as_of"],
+            }
         return result
 
     return app

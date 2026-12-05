@@ -12,15 +12,15 @@ from .eodhd import ProviderError
 
 
 def fetch_announced_dividends(
-    key: str, symbols: tuple[str, ...], today: date
+    key: str, symbols: tuple[str, ...], today: date, *, start: date | None = None
 ) -> dict[str, list[dict]]:
     """Fetch upcoming and recently announced per-symbol distribution events."""
     names = {f"ASX:{symbol.removesuffix('.AU')}": symbol for symbol in symbols}
     query = urlencode(
         {
             "symbols": ",".join(names),
-            "from": (today - timedelta(days=180)).isoformat(),
-            "to": (today + timedelta(days=365)).isoformat(),
+            "from": (start or today - timedelta(days=180)).isoformat(),
+            "to": (today if start else today + timedelta(days=365)).isoformat(),
         }
     )
     request = Request(
@@ -37,7 +37,9 @@ def fetch_announced_dividends(
 
     results = {}
     for listing in payload.get("data", []):
-        symbol = names.get(listing.get("symbol"))
+        symbol = names.get(
+            listing.get("symbol") or (listing.get("instrument") or {}).get("symbol")
+        )
         if not symbol:
             continue
         events = []

@@ -39,7 +39,8 @@ from the API. Do not treat a gateway error page as an API response body.
 
 - Methods: `GET` only.
 - Successful API responses use JSON (`Content-Type: application/json`).
-- Symbols use exchange-qualified codes such as `BHP.AU`; matching is
+- Shares use exchange-qualified codes such as `BHP.AU`. Benchmarks use
+  tickers such as `XJO` and `XJOAI`. Matching is
   case-insensitive and responses use uppercase codes.
 - Dates use the inclusive `YYYY-MM-DD` format.
 - Timestamps are ISO-8601 UTC strings unless a field is explicitly described
@@ -62,7 +63,8 @@ from the API. Do not treat a gateway error page as an API response body.
 | `GET /openapi.json` | Machine-readable OpenAPI description of the business routes. | Required at the public HTTPS gateway. |
 | `GET /docs` | Interactive Swagger UI for the OpenAPI description. | Required at the public HTTPS gateway. |
 | `GET /redoc` | ReDoc view of the OpenAPI description. | Required at the public HTTPS gateway. |
-| `GET /v1/symbols` | Current instrument inventory and stored price coverage. | Required. |
+| `GET /v1/symbols` | Instrument discovery, classification, listing status, and stored price coverage. | Required. |
+| `GET /v1/symbols/{symbol}/corporate-actions` | Verified dated code changes, mergers and delistings. | Required. |
 | `GET /v1/returns/{symbol}` | One-symbol snapshot: latest close, 3/5/10-year references, distributions, optional daily history, and managed freshness. | Required. |
 | `GET /v1/financials/{symbol}` | Cached company profile, financial statements, EPS line items, and safely derived ratios. | Required. |
 | `GET /v1/research/{symbol}` | Independent supplemental data sections and optional imported-holdings comparison. | Required. |
@@ -127,6 +129,7 @@ configuration remain marked as unavailable, unmapped, or not configured.
 | Parameter | Type | Meaning |
 | --- | --- | --- |
 | `start` | Date, optional | Inclusive first date. |
+| `as_of` | Date, optional | Select the listing identity by date when codes were reused. |
 | `end` | Date, optional | Inclusive last date. |
 | `limit` | Integer | Maximum items, default `1000`, allowed range `1`–`5000`. |
 
@@ -162,34 +165,19 @@ background. The worker checks its queue every five minutes; actual completion
 time depends on queue depth and available service capacity. No completion SLA
 is currently measured.
 
-## Coverage and operational characteristics
+## Finding and interpreting coverage
 
-- The configured symbol inventory is the Australian `.AU` universe, including
-  stocks, ETFs and other listed instruments. The inventory does not provide a
-  separate LIC classification. Other countries and exchanges are not included
-  in scheduled ingestion.
-- The inventory is current-listing oriented. Historical rows already stored
-  remain queryable, but a complete delisted-instrument catalogue is not
-  maintained. Renames, mergers and ticker changes are not automatically
-  reconciled into one security history.
-- Franking fields are nullable. In the local sample checked 6 December 2026,
-  67 historical events had neither `franked_percent` nor
-  `franking_credit_per_share`; eight separately enriched events had a
-  percentage, and four of those eight lacked a per-share credit. This small
-  sample does not establish an all-market missing rate.
-- The API has no configured per-client rate limit. The gateway can impose its
-  own policy. Background refresh quotas are tracked separately and do not
-  represent a caller request limit.
-- At the last account check, background ingestion was configured for 100,000
-  weighted calls per day, resetting at 00:00 GMT. The worker reserves capacity
-  for scheduled refresh and backfill. A supplemental monthly budget is
-  configured at 2,000 credits with a 10-request-per-minute worker cap. Current
-  account entitlements can change; `/v1/refresh-status` and the dashboard show
-  tracked usage.
-- A new symbol is normally picked up by the worker within five minutes. The
-  initial price-history job requests ten years of daily data. Missing
-  distributions can be queued separately. Completion time varies; there is no
-  measured completion-time SLA.
+Use `GET /v1/symbols` to discover supported tickers and their stored date
+ranges. Filter `items` by `instrument_type=benchmark` for Australian
+benchmarks or `instrument_type=LIC` for listed investment companies. The
+price endpoints accept the ticker exactly as shown in the inventory.
+
+The optional `as_of` date selects the historical listing identity for a
+reused code on the latest, history, and returns routes. Use the history
+route's `start` and `end` parameters to restrict the returned date range.
+The corporate-actions route lists dated events and can include items for
+review. See the [client workflows](API-USE-CASES.md) for examples on franking,
+benchmark comparisons, historical holdings, and LIC classification.
 
 ## Postman
 

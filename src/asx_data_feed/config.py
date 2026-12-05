@@ -39,6 +39,7 @@ class Settings:
     quova_monthly_credits: int = 2000
     managed_ingestion: bool = False
     cloudflare_dashboard_audience: str = ""
+    asx_reference_automation: bool = False
 
     @classmethod
     def from_env(cls, *, load_dotenv: bool = True) -> Settings:
@@ -63,6 +64,10 @@ class Settings:
             quova_api_key=os.getenv("QUOVA_API_KEY", ""),
             quova_monthly_credits=int(os.getenv("QUOVA_MONTHLY_CREDITS", "2000")),
             managed_ingestion=os.getenv("ASX_MANAGED_INGESTION", "false").lower()
+            == "true",
+            asx_reference_automation=os.getenv(
+                "ASX_REFERENCE_AUTOMATION", "false"
+            ).lower()
             == "true",
             cloudflare_access_issuer=os.getenv(
                 "ASX_CLOUDFLARE_ACCESS_ISSUER", ""

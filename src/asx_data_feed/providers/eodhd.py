@@ -16,7 +16,6 @@ class ProviderError(RuntimeError):
     """Represent an upstream or validation failure without exposing credentials."""
 
 
-
 class EodhdProvider(MarketDataProvider):
     """Fetch and normalize market listings, bars, distributions, and quotes."""
 
@@ -132,15 +131,20 @@ class EodhdProvider(MarketDataProvider):
                         "source": "eodhd",
                     }
                 )
+                percent = parse_franking(row.get("franking"))
+                if percent is not None:
+                    events[-1]["franked_percent"] = percent
             except (KeyError, TypeError, ValueError):
                 raise ProviderError(
                     f"Invalid EODHD dividend row for {symbol}"
                 ) from None
         return sorted(events, key=lambda row: row["date"])
 
-    def fetch_eod(self, symbol: str, start: date, end: date) -> list[EodBar]:
+    def fetch_eod(
+        self, symbol: str, start: date, end: date, *, benchmark: bool = False
+    ) -> list[EodBar]:
         payload = self._fetch("eod", symbol, start, end)
-        split_payload = self._fetch("splits", symbol, start, end)
+        split_payload = [] if benchmark else self._fetch("splits", symbol, start, end)
         splits: dict[str, float] = {}
         for item in split_payload:
             try:
@@ -174,3 +178,11 @@ class EodhdProvider(MarketDataProvider):
             except (KeyError, TypeError, ValueError) as exc:
                 raise ProviderError(f"Invalid EODHD price row for {symbol}") from exc
         return bars
+
+
+def parse_franking(value: object) -> float | None:
+    try:
+        percent = float(str(value).strip().removesuffix("%"))
+    except ValueError:
+        return None
+    return percent if 0 <= percent <= 100 else None

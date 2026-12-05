@@ -6,8 +6,9 @@ Start from [main](https://github.com/JDep8/ASXDataFeed/tree/main).
 The [API contract](API.md), [field dictionary](API-FIELDS.md),
 [data-source checklist](DATA_SOURCES_CHECKLIST.md) and
 [Postman suites](../postman/README.md) describe the current v1 interface and
-remaining source setup. For the developer ZIP, package API.md, API-FIELDS.md,
-DATA_SOURCES_CHECKLIST.md and the two DailyBars.external Postman JSON files.
+remaining source setup. For the external developer ZIP, package API.md, API-FIELDS.md,
+API-USE-CASES.md, README.external.md and the two DailyBars.external Postman JSON
+files. Keep internal source and operations notes outside the external ZIP.
 
 | Module under src/asx_data_feed | Responsibility |
 | --- | --- |

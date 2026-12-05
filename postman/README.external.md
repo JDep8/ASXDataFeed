@@ -37,3 +37,7 @@ with `pending`, `stale`, `unavailable`, or `not_configured` status. The
 
 See `docs/API.md` for routes and behavior and `docs/API-FIELDS.md` for the
 complete field dictionary.
+
+For integration questions, see the [client workflows](../docs/API-USE-CASES.md).
+The collection includes examples for dividend franking, benchmark discovery
+and prices, historical holdings, and LIC classification.

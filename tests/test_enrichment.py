@@ -78,7 +78,16 @@ def test_research_routes_and_cross_currency_valuation(tmp_path):
     assert session_on_or_before(store, date(2025, 12, 26)) == date(2025, 12, 24)
 
 
-def test_unexpected_provider_failure_does_not_stop_worker():
+def test_unexpected_provider_failure_does_not_stop_worker(monkeypatch):
+    from datetime import UTC, datetime
+
+    class WorkerClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 6, 12, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr("asx_data_feed.market_sync.datetime", WorkerClock)
+
     class Store:
         def __init__(self):
             self.jobs = [
@@ -96,8 +105,16 @@ def test_unexpected_provider_failure_does_not_stop_worker():
         def save(self, *args):
             pass
 
+        def cached(self, *args):
+            return 0, {}
+
+        def enqueue(self, *args):
+            pass
+
     sync = MarketSync.__new__(MarketSync)
-    sync.settings = type("Settings", (), {"quova_api_key": ""})()
+    sync.settings = type(
+        "Settings", (), {"quova_api_key": "", "asx_reference_automation": False}
+    )()
     sync.store = Store()
     sync.refresh_market = lambda *_args, **_kwargs: None
     attempts = []

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import enrichment
+from . import asx_reference, enrichment
+from .benchmarks import BENCHMARKS
 from .config import Settings
 from .ingestion import default_history_start
 from .models import EodBar
@@ -77,9 +79,40 @@ class MarketSync:
         rows = self.provider.fetch_listings("AU", ())
         if len(rows) < 500:
             raise ProviderError("ASX listing response was unexpectedly small")
-        listing = {f"{code}.AU": fields for code, fields in rows.items()}
-        self.store.save("universe", "AU", listing)
-        return listing
+        current = {f"{code}.AU": fields for code, fields in rows.items()}
+        if listing:
+            changed = [
+                symbol
+                for symbol, fields in current.items()
+                if symbol not in listing
+                or any(
+                    fields.get(key) != listing[symbol].get(key)
+                    for key in ("name", "isin", "instrument_type")
+                )
+            ]
+            for symbol in changed:
+                self.store.save(
+                    "inventory_review", symbol, {"status": "listing_changed"}
+                )
+                if self.settings.asx_reference_automation:
+                    self.store.enqueue(
+                        "listing_review", symbol, sydney_now().date().isoformat()
+                    )
+            for symbol in listing.keys() - current.keys():
+                self.store.save(
+                    "inventory_review", symbol, {"status": "missing_from_inventory"}
+                )
+            self.store.save(
+                "inventory_changes",
+                "AU",
+                {
+                    "changed": changed,
+                    "missing": sorted(listing.keys() - current.keys()),
+                },
+            )
+        self.database.retire_listings(current, sydney_now().date())
+        self.store.save("universe", "AU", current)
+        return current
 
     def load_session(self, day: date, listings: dict) -> str:
         day_text = day.isoformat()
@@ -291,19 +324,114 @@ class MarketSync:
         if checked and old["events"] != events:
             self.store.enqueue("adjustments", symbol)
 
-    def load_quova(self, symbols: tuple[str, ...], today: date) -> None:
+    def load_benchmark(self, symbol: str, today: date) -> None:
+        name, code, return_type = BENCHMARKS[symbol]
+        latest = self.database.latest_bar(symbol)
+        start = (
+            date.fromisoformat(latest["trading_date"]) - timedelta(days=7)
+            if latest
+            else date(1900, 1, 1)
+        )
+        provider_symbol = f"{code}.INDX"
+        bars = self.provider.fetch_eod(provider_symbol, start, today, benchmark=True)
+        excluded = date(2026, 6, 8)  # ASX cash market closed for King's Birthday.
+        bars = [
+            replace(bar, symbol=symbol)
+            for bar in bars
+            if bar.date.weekday() < 5 and bar.date != excluded
+        ]
+        if not bars:
+            raise ProviderError(f"No benchmark history returned for {symbol}")
+        self.database.upsert_bars(
+            bars,
+            listings={
+                symbol: {
+                    "name": name,
+                    "currency": "AUD",
+                    "instrument_type": "benchmark",
+                    "provider_symbol": provider_symbol,
+                    "return_type": return_type,
+                }
+            },
+        )
+        self.store.save(
+            "benchmark",
+            symbol,
+            {
+                "through": max(bar.date for bar in bars).isoformat(),
+                "requested_through": today.isoformat(),
+            },
+        )
+
+    def load_asx_reference(self, kind: str, today: date) -> None:
+        if kind == "code_changes":
+            events = asx_reference.code_changes(
+                asx_reference.get(asx_reference.CODE_CHANGES).text
+            )
+            self.database.save_listing_events(events)
+        elif kind == "removals":
+            events = asx_reference.removals(
+                asx_reference.get(asx_reference.REMOVALS).json()
+            )
+            self.database.save_listing_events(events)
+            for event in events:
+                if event["effective_date"] > today.isoformat():
+                    continue
+                ticker = event["symbol"]
+                if not self.store.cached("merger_review", ticker)[0]:
+                    self.store.enqueue("merger_review", ticker, event["effective_date"])
+                if (
+                    not self.database.latest_bar(ticker)
+                    and not self.store.cached("delisted_history", ticker)[0]
+                ):
+                    self.store.enqueue(
+                        "delisted_history", ticker, event["effective_date"]
+                    )
+        else:
+            period, url = asx_reference.latest_lic_workbook(
+                asx_reference.get(asx_reference.LIC_REPORTS).text
+            )
+            checked, previous = self.store.cached(kind, "AU")
+            if (
+                previous.get("url") != url
+                or time.time() - previous.get("downloaded_at", checked) >= 7 * 86400
+            ):
+                symbols = asx_reference.lic_symbols(asx_reference.get(url).content)
+                self.database.save_lic_report(symbols, period, url)
+                previous["downloaded_at"] = time.time()
+            self.store.save(
+                kind,
+                "AU",
+                {
+                    "url": url,
+                    "period": period.isoformat(),
+                    "downloaded_at": previous.get("downloaded_at", checked),
+                },
+            )
+            return
+        self.database.retire_listings(self.universe(), today)
+        self.store.save(kind, "AU", {"count": len(events)})
+
+    def load_quova(
+        self, symbols: tuple[str, ...], today: date, *, historical: bool = False
+    ) -> None:
         if not self.settings.quova_api_key:
             raise ProviderError("Quova key is not configured")
         self.store.reserve(
             "quova",
             today.strftime("%Y-%m"),
             len(symbols),
-            self.settings.quova_monthly_credits,
+            self.settings.quova_monthly_credits * 9 // 10
+            if historical
+            else self.settings.quova_monthly_credits,
             10,
         )
         try:
             results = fetch_announced_dividends(
-                self.settings.quova_api_key, symbols, today
+                self.settings.quova_api_key,
+                symbols,
+                today,
+                **({"start": date(1900, 1, 1)} if historical else {}),
             )
         except ProviderError as exc:
             self.store.save(
@@ -312,12 +440,22 @@ class MarketSync:
             raise
         self.store.save("provider_status", "quova", {"ok": True})
         for symbol, events in results.items():
-            self.store.save("quova", symbol, {"events": events})
+            if not historical:
+                self.store.save("quova", symbol, {"events": events})
+            self.store.merge_quova_history(symbol, events, today, historical=historical)
         if any(symbol not in results for symbol in symbols):
             raise ProviderError("Quova did not resolve one or more ASX symbols")
 
     def run_job(self, job: dict, today: date) -> None:
         kind, symbol = job["kind"], job["symbol"]
+        if not self.settings.asx_reference_automation and kind in {
+            "code_changes",
+            "removals",
+            "lic_report",
+            "merger_review",
+            "listing_review",
+        }:
+            return
         if kind.startswith("research:"):
             enrichment.refresh(self, kind.removeprefix("research:"), symbol, today)
         elif kind in {"history", "adjustments"}:
@@ -342,6 +480,61 @@ class MarketSync:
                 self.store.enqueue("adjustments", symbol)
         elif kind == "quova":
             self.load_quova((symbol,), today)
+        elif kind == "quova_history":
+            self.load_quova((symbol,), today, historical=True)
+        elif kind == "benchmark":
+            if symbol in BENCHMARKS:
+                self.load_benchmark(
+                    symbol, date.fromisoformat(job["start"]) if job["start"] else today
+                )
+        elif kind in {"code_changes", "removals", "lic_report"}:
+            self.load_asx_reference(kind, today)
+        elif kind in {"merger_review", "listing_review"}:
+            year = date.fromisoformat(job["start"]).year
+            pattern = (
+                r"scheme|merger|acquisition|takeover"
+                if kind == "merger_review"
+                else r"admission|official quotation|conversion|investment company"
+            )
+            notices = asx_reference.notices(symbol, year, pattern)
+            self.store.save(kind, symbol, {"notices": notices, "year": year})
+        elif kind == "delisted_history":
+            end = date.fromisoformat(job["start"])
+            if symbol in self.universe():
+                return
+            bars = self.provider.fetch_eod(symbol, date(1900, 1, 1), end)
+            if bars:
+                self.database.upsert_bars(bars)
+                self.database.retire_listings(self.universe(), today)
+                self.load_dividends(symbol, today)
+            self.store.save(
+                kind, symbol, {"rows": len(bars), "through": end.isoformat()}
+            )
+        elif kind == "delisted_inventory":
+            rows = self.provider._request("exchange-symbol-list/AU", {"delisted": 1})
+            if not isinstance(rows, list) or len(rows) < 100:
+                raise ProviderError("EODHD delisted inventory was unexpectedly small")
+            symbols = {
+                row["Code"].upper() + ".AU"
+                for row in rows
+                if isinstance(row.get("Code"), str)
+            } - self.universe().keys()
+            self.store.save(kind, "AU", {"symbols": sorted(symbols)})
+        elif kind == "archived_history":
+            if symbol in self.universe():
+                return
+            bars = self.provider.fetch_eod(symbol, date(1900, 1, 1), today)
+            if bars:
+                self.database.upsert_bars(bars)
+                self.database.mark_inactive(symbol)
+                self.load_dividends(symbol, today)
+                last = max(bar.date for bar in bars)
+                if (
+                    self.settings.asx_reference_automation
+                    and not self.store.cached("merger_review", symbol)[0]
+                ):
+                    self.store.enqueue("merger_review", symbol, last.isoformat())
+            self.store.save(kind, symbol, {"rows": len(bars)})
         elif kind == "delayed_quote":
             self.store.save(kind, symbol, self.provider.fetch_delayed_quote(symbol))
         elif kind == "listing":
@@ -356,7 +549,7 @@ class MarketSync:
         with self.database.connect() as conn:
             tickers = conn.execute(
                 """WITH inventory AS (
-                   SELECT symbol FROM symbols UNION
+                   SELECT symbol FROM symbols WHERE active=1 AND symbol LIKE '%.AU' UNION
                    SELECT j.key FROM sync_cache, json_each(payload) j WHERE kind='universe'
                    ) SELECT s.symbol FROM inventory s
                    LEFT JOIN sync_cache c ON c.symbol=s.symbol AND c.kind='coverage'
@@ -395,9 +588,44 @@ class MarketSync:
                 ).fetchall()
             for row in due:
                 self.store.enqueue("quova", row["symbol"])
+            for symbol in self.store.pending_dividend_enrichment(now.date()):
+                self.store.enqueue("quova", symbol)
+        day = now.date()
+        if (now.hour, now.minute) < (16, 30):
+            day -= timedelta(days=1)
+        target = enrichment.session_on_or_before(self.store, day).isoformat()
+        for symbol in BENCHMARKS:
+            checked, coverage = self.store.cached("benchmark", symbol)
+            if coverage.get("through", "") < target and (
+                coverage.get("requested_through") != target
+                or time.time() - checked >= 2700
+            ):
+                self.store.enqueue("benchmark", symbol, target)
+        if self.settings.asx_reference_automation:
+            for kind in ("code_changes", "removals", "lic_report"):
+                if time.time() - self.store.cached(kind, "AU")[0] >= 86400:
+                    self.store.enqueue(kind, "AU")
+        if self.settings.quova_api_key:
+            with self.database.connect() as conn:
+                history_due = conn.execute("""
+                    SELECT s.symbol FROM symbols s
+                    LEFT JOIN sync_cache c ON c.kind='quova_history' AND c.symbol=s.symbol
+                    LEFT JOIN sync_jobs j ON j.kind='quova_history' AND j.symbol=s.symbol
+                    WHERE s.symbol LIKE '%.AU' AND j.id IS NULL
+                    LIMIT 50
+                """).fetchall()
+            for row in history_due:
+                self.store.enqueue("quova_history", row["symbol"])
         self.backfill_mode = utc_now.hour == 23 and utc_now.minute < 55
         if self.backfill_mode:
             self.queue_backfill(now.date())
+            checked, archive = self.store.cached("delisted_inventory", "AU")
+            if time.time() - checked >= 7 * 86400:
+                self.store.enqueue("delisted_inventory", "AU")
+            for ticker in self.store.unqueued_archive_symbols(
+                archive.get("symbols", [])
+            ):
+                self.store.enqueue("archived_history", ticker)
         while time.monotonic() < end:
             if self.backfill_mode and datetime.now(UTC).minute >= 55:
                 break

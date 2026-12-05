@@ -47,7 +47,6 @@ class QuotaUnavailable(RuntimeError):
     """Signal that a job should wait for the next available provider quota."""
 
 
-
 class Warehouse:
     """Store cached sections and coordinate retriable work across processes."""
 
@@ -93,6 +92,78 @@ class Warehouse:
                 (kind, symbol, time.time(), json.dumps(data, allow_nan=False)),
             )
 
+    def merge_quova_history(self, symbol, events, today, *, historical):
+        from .dividends import event_key
+
+        with self.database.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT payload FROM sync_cache WHERE kind='quova_history' AND symbol=?",
+                (symbol,),
+            ).fetchone()
+            prior = json.loads(row["payload"]) if row else {}
+            merged = {
+                (event_key(event), event.get("type")): event
+                for event in prior.get("events", [])
+            }
+            for event in events:
+                key = event_key(event)
+                if key is None or key[0] > today.isoformat():
+                    continue
+                identity = (key, event.get("type"))
+                old = merged.get(identity, {})
+                fields = {
+                    field: value for field, value in event.items() if value is not None
+                }
+                merged[identity] = {**old, **fields}
+            payload = {
+                "complete": historical or prior.get("complete", False),
+                "events": list(merged.values()),
+            }
+            conn.execute(
+                """
+                INSERT INTO sync_cache(kind,symbol,checked_at,payload)
+                VALUES ('quova_history',?,?,?)
+                ON CONFLICT(kind,symbol) DO UPDATE SET checked_at=excluded.checked_at,
+                    payload=excluded.payload
+            """,
+                (symbol, time.time(), json.dumps(payload)),
+            )
+
+    def pending_dividend_enrichment(self, today):
+        with self.database.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT d.symbol FROM sync_cache d JOIN symbols s ON s.symbol=d.symbol
+                LEFT JOIN sync_cache q ON q.kind='quova' AND q.symbol=d.symbol
+                WHERE d.kind='dividends' AND s.active=1
+                AND d.checked_at > COALESCE(q.checked_at,0)
+                AND COALESCE(q.checked_at,0) < ?
+                AND EXISTS (SELECT 1 FROM json_each(d.payload,'$.events') e
+                    WHERE json_extract(e.value,'$.date') >= date(?, '-45 days'))
+                ORDER BY COALESCE(q.checked_at,0) LIMIT 20
+            """,
+                (time.time() - 86400, today.isoformat()),
+            ).fetchall()
+        return [row["symbol"] for row in rows]
+
+    def unqueued_archive_symbols(self, symbols):
+        with self.database.connect() as conn:
+            return [
+                row["symbol"]
+                for row in conn.execute(
+                    """
+                    SELECT a.value AS symbol FROM json_each(?) a
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM sync_jobs j WHERE j.symbol=a.value
+                        AND j.kind IN ('archived_history','delisted_history')
+                    )
+                    LIMIT 25
+                """,
+                    (json.dumps(symbols),),
+                )
+            ]
+
     def enqueue(self, kind: str, symbol: str, start: str = "") -> dict:
         with self.database.connect() as conn:
             conn.execute(
@@ -120,7 +191,8 @@ class Warehouse:
                    WHERE j.state IN ('pending','running','failed') AND j.next_at<=?
                    ORDER BY CASE WHEN j.kind='history' AND d.symbol IS NULL THEN 3
                                  WHEN j.kind IN ('quova','adjustments') THEN 0
-                                 WHEN j.kind='history' THEN 1 ELSE 2 END,
+                                 WHEN j.kind='history' THEN 1
+                                 WHEN j.kind IN ('quova_history','archived_history') THEN 4 ELSE 2 END,
                             COALESCE(d.last_requested,0) DESC, COALESCE(d.requests,0) DESC
                    LIMIT 1""",
                 (now,),

@@ -44,6 +44,21 @@ Returned by `/v1/prices/{symbol}/latest`, in history `items[]`, and as
 | `source` | String | Optional opaque series label. Treat it as informational; do not branch business logic on its value. |
 | `ingested_at` | Timestamp | UTC time the bar was stored. |
 
+## Classification and corporate actions
+
+Inventory items can include `instrument_type` (including `benchmark` and
+`LIC`) and `return_type` for benchmarks. Benchmark `close` is in index
+points. Use `first_date`, `last_date`, and `price_count` to determine stored
+coverage.
+
+`GET /v1/symbols/{symbol}/corporate-actions` returns `symbol` and `items`.
+Each event has a `kind`, `symbol`, and `effective_date`. A `rename` or
+`merger` can include a `successor`. Merger consideration fields such as
+`shares_per_share` may be present when available. `name_change` can indicate
+a name update under the same ticker. `delisting` indicates an end to the
+listing. `review_candidates` and `inventory_review` are optional review
+metadata. Use `items` for verified events.
+
 ## `/v1/prices/{symbol}/history`
 
 The response contains `symbol` and `items`. `items` are daily bar objects,

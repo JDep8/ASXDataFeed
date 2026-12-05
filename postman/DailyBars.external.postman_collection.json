@@ -352,6 +352,202 @@
           }
         }
       ]
+    },
+    {
+      "name": "Benchmark and LIC discovery",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/symbols",
+        "description": "Filter items by instrument_type. Benchmarks use benchmark and listed investment companies use LIC."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Inventory rows', () => {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(pm.response.json().items).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Benchmark daily close",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/prices/{{benchmarkSymbol}}/history?start={{historyStart}}&end={{historyEnd}}&limit=5000",
+        "description": "Daily index levels. Match common trading dates before comparing returns."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Daily index levels', () => {",
+              "    pm.response.to.have.status(200);",
+              "    const rows = pm.response.json().items;",
+              "    pm.expect(rows).to.be.an('array').and.not.empty;",
+              "    pm.expect(rows[0].close).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Accumulation daily close",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/prices/{{accumulationSymbol}}/history?start={{historyStart}}&end={{historyEnd}}&limit=5000",
+        "description": "Daily index levels. Match common trading dates before comparing returns."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Daily index levels', () => {",
+              "    pm.response.to.have.status(200);",
+              "    const rows = pm.response.json().items;",
+              "    pm.expect(rows).to.be.an('array').and.not.empty;",
+              "    pm.expect(rows[0].close).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Historic listing events",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/symbols/{{historicalSymbol}}/corporate-actions",
+        "description": "Read verified items for effective dates and successors. Review metadata is informational."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Corporate actions or unavailable symbol', () => {",
+              "    pm.expect([200,404]).to.include(pm.response.code);",
+              "    if (pm.response.code === 200) pm.expect(pm.response.json().items).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Historic holding daily history",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/prices/{{historicalSymbol}}/history?as_of={{listingDate}}&start={{historicalStart}}&end={{historicalEnd}}",
+        "description": "Use as_of to select the listing identity and start and end to bound its bars."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Stored bars or unavailable range', () => {",
+              "    pm.expect([200,404]).to.include(pm.response.code);",
+              "    if (pm.response.code === 200) pm.expect(pm.response.json().items).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Dividend franking",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/returns/{{symbol}}",
+        "description": "Inspect dividends.past for franked_percent and franking_credit_per_share. Missing values are unknown."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Dividend snapshot or pending history', () => {",
+              "    pm.expect([200,202]).to.include(pm.response.code);",
+              "    if (pm.response.code === 200) pm.expect(pm.response.json().dividends.past).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ]
     }
   ]
 }
