@@ -1,5 +1,60 @@
 # DailyBars operations runbook
 
+## Resuming development
+
+Start from [main](https://github.com/JDep8/ASXDataFeed/tree/main).
+The [API contract](API.md), [field dictionary](API-FIELDS.md) and
+[Postman suites](../postman/README.md) describe the released v1 interface.
+Fundamentals and ETF ranking are deferred to v2. For the developer ZIP, package
+API.md, API-FIELDS.md and the two DailyBars.external Postman JSON files together.
+
+| Module under src/asx_data_feed | Responsibility |
+| --- | --- |
+| config.py, cli.py | Process environment overrides .env. CLI initializes storage, serves the app, runs scheduled work and backups. |
+| api.py, returns.py | Authentication, response assembly, calendar anniversaries and split adjustments. |
+| db.py, models.py | Bar validation, schema initialization, listing metadata and price persistence. |
+| warehouse.py | Durable jobs, coverage, request history, quota reservations and leases. |
+| market_sync.py | Sydney session selection, missed-day recovery, price repairs, cache expiry and backfill. |
+| providers/ | EODHD pricing, listing and corporate actions, Quova dividend announcements, and isolated synthetic fixtures. |
+| dashboard.py | HTML monitoring from stored provider checks, worker heartbeat, session, backup and queue state. |
+
+Requests use cached data. Snapshot requests record demand and queue missing
+coverage through at least the ten-year anniversary even for a shorter display
+range. The worker claims jobs with a 15-minute lease. Interrupted jobs become
+eligible again after expiry. Failures back off, and quota deferrals wait 15
+minutes. Session retries use a 45-minute interval and revisit older unresolved
+days after 24 hours. Weekend handling uses weekdays, so holidays can temporarily
+show stale prices. Compare each instrument's as_of with the market session.
+
+Snapshot checks use one hour for past dividends, 24 hours for Quova, listings
+and splits, and 90 seconds for requested delayed quotes. Worker cadence and
+provider limits affect completion time. EODHD usage reserves 100 daily credits
+or 1,000 during backfill. Quova uses the greater of tracked monthly and rolling
+usage. Confirm the active plan after trial expiry at https://quova.io/.
+Provider and routing administration are at https://eodhd.com/ and
+https://dash.cloudflare.com/. Domain registration is managed in VentraIP VIPcontrol.
+
+## Restart and release checks
+
+Both services start automatically. Windows recovery restarts the API after
+10 or 30 seconds and the connector after 20 seconds. The three managed tasks
+run as LOCAL SERVICE with missed starts enabled. An interactive login is
+unnecessary. Use elevated PowerShell to inspect task results. Allow a worker
+cycle after startup and confirm its heartbeat advances. Check the dashboard
+through email sign-in and run the external Postman suite with service credentials.
+An unauthenticated redirect or denial alone only checks the gateway.
+
+The production database is data/asx_real.db. The backup command keeps four
+verified copies in data/backups. For disk-loss recovery, copy a completed
+backup to separate protected storage and preserve configuration in a secret
+store. Git contains neither credentials nor the database.
+
+Before deploying, run pytest and pip check in the project virtual environment.
+Restart ASXDataFeedService after API changes. Scheduled processes pick up code
+on their next run. Check both Postman suites for live data, then compare the
+local commit with origin/main. To roll back a release, restore the last known
+working code and dependencies, checking database compatibility before restart.
+
 ## Where it runs
 
 - Host and checkout: HOMESERVER, C:/ASXDataFeed/ASXDataFeed

@@ -11,6 +11,33 @@ from asx_data_feed.warehouse import QuotaUnavailable, Warehouse
 from test_api import TOKEN, _settings
 
 
+def test_short_daily_range_still_requests_reference_history(tmp_path):
+    store = Warehouse(Database(tmp_path / "queue.db"))
+    store.initialize()
+    state = store.history_state("BHP.AU", date(2026, 11, 1), True, "2026-12-04")
+    assert state["status"] == "partial"
+    assert store.claim()["start"] <= "2016-12-04"
+
+
+def test_retry_older_session_when_latest_is_current(tmp_path, monkeypatch):
+    from datetime import datetime
+    from asx_data_feed.market_sync import MarketSync
+
+    sync = MarketSync.__new__(MarketSync)
+    sync.database = Database(tmp_path / "sessions.db")
+    sync.store = Warehouse(sync.database)
+    sync.store.initialize()
+    sync.store.save("latest_session", "AU", {"date": "2026-12-04"})
+    sync.store.save("session", "2026-12-03", {"status": "retry"})
+    with sync.database.connect() as conn:
+        conn.execute("UPDATE sync_cache SET checked_at=0 WHERE kind='session'")
+    monkeypatch.setattr(sync, "universe", lambda: {})
+    attempted = []
+    monkeypatch.setattr(sync, "load_session", lambda day, listings: attempted.append(day))
+    sync.refresh_market(datetime(2026, 12, 4, 20))
+    assert attempted == [date(2026, 12, 3)]
+
+
 def test_jobs_deduplicate_and_keep_wider_request(tmp_path):
     database = Database(tmp_path / "queue.db")
     database.initialize()

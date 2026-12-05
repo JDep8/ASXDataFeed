@@ -136,9 +136,7 @@ class MarketSync:
             target -= timedelta(days=1)
         _, latest = self.store.cached("latest_session", "AU")
         start = date.fromisoformat(latest["date"]) + timedelta(days=1) if latest else target
-        if start > target:
-            return
-        listings = self.universe()
+        listings = self.universe() if start <= target else None
         day = start
         attempted = 0
         while day <= target and attempted < 4:
@@ -164,8 +162,12 @@ class MarketSync:
             ).fetchall()
         for row in unresolved:
             day = date.fromisoformat(row["symbol"])
-            if self.load_session(day, listings) == "previous_session":
-                self.store.save("session", day.isoformat(), {"status": "no_session_reported"})
+            try:
+                if self.load_session(day, listings or self.universe()) == "previous_session":
+                    self.store.save("session", day.isoformat(), {"status": "no_session_reported"})
+            except ProviderError as exc:
+                self.store.save("session", day.isoformat(), {"status": "retry", "error": str(exc)})
+                logger.warning("ASX session %s pending: %s", day, exc)
 
     def load_history(self, symbol: str, requested_start: date, today: date, *, repair: bool = False) -> None:
         _, prior = self.store.cached("coverage", symbol)
@@ -266,7 +268,7 @@ class MarketSync:
         utc_now = datetime.now(UTC)
         try:
             self.refresh_market(now)
-        except ProviderError as exc:
+        except (ProviderError, QuotaUnavailable) as exc:
             logger.warning("Market refresh deferred: %s", exc)
         if self.settings.quova_api_key:
             checked, _ = self.store.cached("provider_status", "quova")

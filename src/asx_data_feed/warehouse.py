@@ -198,7 +198,9 @@ class Warehouse:
 
         _, coverage = self.cached("coverage", symbol)
         anchor = date.fromisoformat(latest) if latest else date.today()
-        requested = (start or default_history_start(anchor, 10)).isoformat()
+        # Every snapshot also promises reference prices, even for a short daily range.
+        reference_start = default_history_start(anchor, 10)
+        requested = min(start or reference_start, reference_start).isoformat()
         if coverage and coverage["start"] <= requested and (not latest or coverage["through"] >= latest):
             state = {"status": "complete", "checked_from": coverage["start"],
                      "checked_through": coverage["through"]}
