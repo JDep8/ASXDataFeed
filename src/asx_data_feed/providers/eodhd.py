@@ -23,18 +23,29 @@ class EodhdProvider(MarketDataProvider):
         self.api_token = api_token
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.reserve_request = None
 
     def _fetch(self, endpoint: str, symbol: str, start: date, end: date) -> list[dict]:
         parameters = {
-            "api_token": self.api_token,
-            "fmt": "json",
             "from": start.isoformat(),
             "to": end.isoformat(),
         }
         if endpoint == "eod":
             parameters["period"] = "d"
-        query = urlencode(parameters)
-        url = f"{self.base_url}/{endpoint}/{quote(symbol.upper(), safe='.')}?{query}"
+        payload = self._request(f"{endpoint}/{quote(symbol.upper(), safe='.')}", parameters)
+        if not isinstance(payload, list):
+            raise ProviderError(f"EODHD {endpoint} response was not a list")
+        return payload
+
+    def _request(self, path: str, parameters: dict | None = None) -> object:
+        if self.reserve_request and path != "user":
+            self.reserve_request(100 if path.startswith("eod-bulk-last-day/") else 1)
+        query = urlencode({
+            **(parameters or {}),
+            "api_token": self.api_token,
+            "fmt": "json",
+        })
+        url = f"{self.base_url}/{path}?{query}"
         request = Request(
             url, headers={"Accept": "application/json", "User-Agent": "ASXDataFeed/0.1"}
         )
@@ -42,12 +53,70 @@ class EodhdProvider(MarketDataProvider):
             with urlopen(request, timeout=self.timeout) as response:
                 payload = json.load(response)
         except HTTPError as exc:
-            raise ProviderError(f"EODHD returned HTTP {exc.code}") from exc
+            raise ProviderError(f"EODHD returned HTTP {exc.code}") from None
         except (URLError, TimeoutError, json.JSONDecodeError) as exc:
-            raise ProviderError(f"EODHD request failed: {exc}") from exc
-        if not isinstance(payload, list):
-            raise ProviderError(f"EODHD {endpoint} response was not a list")
+            raise ProviderError("EODHD request or response parsing failed") from None
         return payload
+
+    def fetch_listings(self, exchange: str, codes: tuple[str, ...]) -> dict[str, dict]:
+        payload = self._request(
+            f"exchange-symbol-list/{quote(exchange, safe='')}",
+            {"symbols": ",".join(codes)} if codes else None,
+        )
+        if not isinstance(payload, list):
+            raise ProviderError("EODHD listing response was not a list")
+        return {
+            row["Code"].upper(): {
+                "name": row.get("Name") or None,
+                "country": row.get("Country") or None,
+                "listing_exchange": row.get("Exchange") or None,
+                "currency": row.get("Currency") or None,
+                "instrument_type": row.get("Type") or None,
+                "isin": row.get("Isin") or None,
+            }
+            for row in payload
+            if isinstance(row, dict) and isinstance(row.get("Code"), str)
+        }
+
+    def fetch_delayed_quote(self, symbol: str) -> dict:
+        payload = self._request(f"real-time/{quote(symbol.upper(), safe='.')}")
+        if not isinstance(payload, dict) or payload.get("code") != symbol.upper():
+            raise ProviderError("EODHD did not return a delayed quote for this symbol")
+        return {
+            "source": "eodhd",
+            "delayed": True,
+            **{
+                field: payload.get(field)
+                for field in (
+                    "code", "timestamp", "gmtoffset", "open", "high", "low", "close",
+                    "volume", "previousClose", "change", "change_p",
+                )
+            },
+        }
+
+    def fetch_dividends(self, symbol: str, start: date, end: date) -> list[dict]:
+        events = []
+        for row in self._fetch("div", symbol, start, end):
+            try:
+                ex_date = date.fromisoformat(row["date"])
+                if not start <= ex_date <= end:
+                    continue
+                events.append(
+                    {
+                        "date": ex_date.isoformat(),
+                        "declaration_date": row.get("declarationDate") or None,
+                        "record_date": row.get("recordDate") or None,
+                        "payment_date": row.get("paymentDate") or None,
+                        "period": row.get("period") or None,
+                        "amount_per_share": float(row["unadjustedValue"]),
+                        "split_adjusted_amount_per_share": float(row["value"]),
+                        "currency": row["currency"],
+                        "source": "eodhd",
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                raise ProviderError(f"Invalid EODHD dividend row for {symbol}") from None
+        return sorted(events, key=lambda row: row["date"])
 
     def fetch_eod(self, symbol: str, start: date, end: date) -> list[EodBar]:
         payload = self._fetch("eod", symbol, start, end)

@@ -4,7 +4,8 @@ import argparse
 import json
 import logging
 import secrets
-from datetime import date
+import sqlite3
+from datetime import date, datetime
 
 import uvicorn
 
@@ -12,6 +13,8 @@ from .config import Settings
 from .db import Database
 from .demo import seed_demo_database
 from .ingestion import build_provider, daily_window, default_history_start, ingest
+from .market_sync import MarketSync, sydney_now
+from .warehouse import Warehouse
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -28,6 +31,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     demo.add_argument("--date", type=date.fromisoformat, default=date.today())
     subparsers.add_parser("serve", help="Run the API server")
+    subparsers.add_parser("backup", help="Save a verified SQLite backup")
+    subparsers.add_parser("sync-worker", help="Run the market refresh and history queue")
+    refresh = subparsers.add_parser("sync-market", help="Refresh the whole ASX session")
+    refresh.add_argument("--date", type=date.fromisoformat)
     subparsers.add_parser(
         "generate-token", help="Print a cryptographically secure API token"
     )
@@ -64,6 +71,38 @@ def main(argv: list[str] | None = None) -> int:
             port=settings.port,
             log_level=settings.log_level.lower(),
         )
+        return 0
+    if args.command == "backup":
+        warehouse = Warehouse(database)
+        warehouse.initialize()
+        folder = database.path.parent / "backups"
+        folder.mkdir(exist_ok=True)
+        target = folder / f"{database.path.stem}-{datetime.now():%Y%m%d-%H%M%S}.db"
+        temporary = target.with_suffix(".tmp")
+        with database.connect() as source, sqlite3.connect(temporary) as backup:
+            source.backup(backup)
+            if backup.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise RuntimeError("Database backup failed integrity check")
+        backup.close()
+        temporary.replace(target)
+        warehouse.save("backup", "local", {"file": target.name})
+        for expired in sorted(folder.glob(f"{database.path.stem}-*.db"), reverse=True)[4:]:
+            expired.unlink()
+        print(f"Verified backup: {target.name}")
+        return 0
+    if args.command in {"sync-worker", "sync-market"} or (
+        args.command == "ingest-daily" and settings.managed_ingestion
+    ):
+        if settings.provider != "eodhd":
+            raise SystemExit("Managed market refresh requires ASX_PROVIDER=eodhd")
+        database.validate_source("eodhd")
+        warehouse = Warehouse(database)
+        warehouse.initialize()
+        sync = MarketSync(settings, warehouse)
+        if args.command == "sync-worker":
+            sync.worker()
+        else:
+            sync.refresh_market(sydney_now(), force=getattr(args, "date", None))
         return 0
     provider = build_provider(settings)
     if args.command == "ingest-history":

@@ -1,0 +1,299 @@
+{
+  "info": {
+    "name": "DailyBars External",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/health"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP status', () => pm.expect([200]).to.include(pm.response.code));",
+              "pm.test('Response contract', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.status).to.eql('ok');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Symbol snapshot",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/returns/{{symbol}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP status', () => pm.expect([200,202]).to.include(pm.response.code));",
+              "pm.test('Response contract', () => {",
+              "    const body = pm.response.json();",
+              "    if (pm.response.code === 202) { pm.expect(body.history).to.be.an('object'); } else { pm.expect(body.data_source).to.eql('eodhd'); pm.expect(body.latest_close).to.be.a('number'); pm.expect(body.periods.map(p => p.years)).to.eql([3, 5, 10]); }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Symbol snapshot with daily history",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/returns/{{symbol}}?start={{historyStart}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP status', () => pm.expect([200,202]).to.include(pm.response.code));",
+              "pm.test('Response contract', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.history).to.be.an('object'); if (pm.response.code === 200) { pm.expect(body.history.count).to.eql(body.history.items.length); }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Symbol snapshot with delayed quote",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/returns/{{secondSymbol}}?include_delayed_quote=true"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP status', () => pm.expect([200,202]).to.include(pm.response.code));",
+              "pm.test('Response contract', () => {",
+              "    const body = pm.response.json();",
+              "    if (pm.response.code === 200) { pm.expect(body).to.have.property('delayed_quote'); }",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Latest close",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/prices/{{thirdSymbol}}/latest"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP status', () => pm.expect([200]).to.include(pm.response.code));",
+              "pm.test('Response contract', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.close).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Bounded daily history",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/prices/{{symbol}}/history?start={{historyStart}}&end={{historyEnd}}&limit=5"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP status', () => pm.expect([200]).to.include(pm.response.code));",
+              "pm.test('Response contract', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.items.length).to.be.within(1, 5);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Symbol inventory",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/symbols"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP status', () => pm.expect([200]).to.include(pm.response.code));",
+              "pm.test('Response contract', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.items).to.be.an('array').that.is.not.empty;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refresh status",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/refresh-status"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP status', () => pm.expect([200]).to.include(pm.response.code));",
+              "pm.test('Response contract', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.managed_ingestion).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Missing symbol",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/returns/INVALID.AU"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP status', () => pm.expect([404]).to.include(pm.response.code));",
+              "pm.test('Response contract', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.detail).to.be.a('string');",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

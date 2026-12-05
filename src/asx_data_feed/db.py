@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -35,6 +36,14 @@ CREATE TABLE IF NOT EXISTS eod_prices (
     PRIMARY KEY (symbol, trading_date)
 );
 CREATE INDEX IF NOT EXISTS idx_eod_prices_date ON eod_prices(trading_date);
+CREATE TABLE IF NOT EXISTS dividend_history (
+    symbol TEXT PRIMARY KEY REFERENCES symbols(symbol),
+    events_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS symbol_listings (
+    symbol TEXT PRIMARY KEY REFERENCES symbols(symbol),
+    metadata_json TEXT NOT NULL
+);
 """
 
 
@@ -58,28 +67,63 @@ class Database:
         with self.connect() as connection:
             connection.executescript(SCHEMA)
 
-    def upsert_bars(self, bars: Sequence[EodBar]) -> int:
+    def validate_source(self, source: str) -> None:
+        with self.connect() as connection:
+            other = connection.execute(
+                "SELECT 1 FROM eod_prices WHERE source <> ? LIMIT 1", (source,)
+            ).fetchone()
+        if other:
+            raise ValueError("Database contains prices from another provider. Use a separate database.")
+
+    def dividend_history(self, symbol: str) -> list[dict]:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT events_json FROM dividend_history WHERE symbol=?", (symbol.upper(),)
+            ).fetchone()
+        return json.loads(row["events_json"]) if row else []
+
+    def upsert_bars(
+        self,
+        bars: Sequence[EodBar],
+        *,
+        dividends: dict[str, list[dict]] | None = None,
+        listings: dict[str, dict] | None = None,
+        overwrite: bool = True,
+    ) -> int:
         if not bars:
             return 0
         now = datetime.now(UTC).isoformat()
         symbols = sorted({bar.symbol.upper() for bar in bars})
+        sources = {bar.source for bar in bars}
+        if len(sources) != 1:
+            raise ValueError("A batch must contain prices from one provider.")
+        source = sources.pop()
         with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if connection.execute(
+                "SELECT 1 FROM eod_prices WHERE source <> ? LIMIT 1", (source,)
+            ).fetchone():
+                raise ValueError("Database contains prices from another provider. Use a separate database.")
             connection.executemany(
                 """INSERT INTO symbols(symbol, updated_at) VALUES (?, ?)
                    ON CONFLICT(symbol) DO UPDATE SET updated_at=excluded.updated_at""",
                 [(symbol, now) for symbol in symbols],
             )
-            connection.executemany(
-                """INSERT INTO eod_prices(
-                       symbol, trading_date, open, high, low, close, adjusted_close,
-                       volume, dividend, split_ratio, source, ingested_at
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(symbol, trading_date) DO UPDATE SET
+            conflict = """DO UPDATE SET
                        open=excluded.open, high=excluded.high, low=excluded.low,
                        close=excluded.close, adjusted_close=excluded.adjusted_close,
                        volume=excluded.volume, dividend=excluded.dividend,
-                       split_ratio=excluded.split_ratio,
-                       source=excluded.source, ingested_at=excluded.ingested_at""",
+                       split_ratio=excluded.split_ratio, source=excluded.source,
+                       ingested_at=excluded.ingested_at""" if overwrite else """DO UPDATE SET
+                       open=excluded.open, high=excluded.high, low=excluded.low,
+                       close=excluded.close, volume=excluded.volume,
+                       ingested_at=excluded.ingested_at"""
+            connection.executemany(
+                f"""INSERT INTO eod_prices(
+                       symbol, trading_date, open, high, low, close, adjusted_close,
+                       volume, dividend, split_ratio, source, ingested_at
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(symbol, trading_date) {conflict}""",
                 [
                     (
                         bar.symbol.upper(),
@@ -98,6 +142,24 @@ class Database:
                     for bar in bars
                 ],
             )
+            if dividends is not None:
+                connection.executemany(
+                    """INSERT INTO dividend_history(symbol, events_json) VALUES (?, ?)
+                       ON CONFLICT(symbol) DO UPDATE SET events_json=excluded.events_json""",
+                    [(symbol.upper(), json.dumps(events)) for symbol, events in dividends.items()],
+                )
+            if listings:
+                connection.executemany(
+                    """INSERT INTO symbol_listings(symbol, metadata_json) VALUES (?, ?)
+                       ON CONFLICT(symbol) DO UPDATE SET metadata_json=excluded.metadata_json""",
+                    [(symbol, json.dumps(details)) for symbol, details in listings.items()],
+                )
+                connection.executemany(
+                    """UPDATE symbols SET name=COALESCE(?, name), currency=COALESCE(?, currency)
+                       WHERE symbol=?""",
+                    [(details["name"], details["currency"], symbol)
+                     for symbol, details in listings.items()],
+                )
         return len(bars)
 
     def list_symbols(self) -> list[dict]:
@@ -111,6 +173,21 @@ class Database:
                    GROUP BY s.symbol ORDER BY s.symbol"""
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def symbol_metadata(self, symbol: str) -> dict:
+        with self.connect() as connection:
+            row = connection.execute(
+                """SELECT s.name, s.exchange, s.currency, s.active, s.updated_at,
+                          l.metadata_json
+                   FROM symbols s LEFT JOIN symbol_listings l ON l.symbol=s.symbol
+                   WHERE s.symbol=?""",
+                (symbol.upper(),),
+            ).fetchone()
+        if not row:
+            return {}
+        metadata = dict(row)
+        metadata["listing"] = json.loads(metadata.pop("metadata_json") or "null")
+        return metadata
 
     def latest_bar(self, symbol: str) -> dict | None:
         with self.connect() as connection:

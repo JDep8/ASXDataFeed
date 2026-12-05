@@ -96,7 +96,7 @@
       ]
     },
     {
-      "name": "CAGR history scenarios",
+      "name": "reference price history scenarios",
       "item": [
         {
           "name": "Over 10 years - all periods available",
@@ -111,7 +111,7 @@
               "script": {
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('3, 5 and 10-year CAGR are available', () => {",
+                  "pm.test('3, 5 and 10-year reference prices are available', () => {",
                   "  const periods = Object.fromEntries(pm.response.json().periods.map(item => [item.years, item.available]));",
                   "  pm.expect(periods[3]).to.be.true;",
                   "  pm.expect(periods[5]).to.be.true;",
@@ -136,7 +136,7 @@
               "script": {
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Only 3 and 5-year CAGR are available', () => {",
+                  "pm.test('Only 3 and 5-year reference prices are available', () => {",
                   "  const periods = Object.fromEntries(pm.response.json().periods.map(item => [item.years, item.available]));",
                   "  pm.expect(periods[3]).to.be.true;",
                   "  pm.expect(periods[5]).to.be.true;",
@@ -161,7 +161,7 @@
               "script": {
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Only 3-year CAGR is available', () => {",
+                  "pm.test('Only 3-year reference price is available', () => {",
                   "  const periods = Object.fromEntries(pm.response.json().periods.map(item => [item.years, item.available]));",
                   "  pm.expect(periods[3]).to.be.true;",
                   "  pm.expect(periods[5]).to.be.false;",
@@ -174,7 +174,7 @@
           ]
         },
         {
-          "name": "New stock - no CAGR periods available",
+          "name": "New stock - no reference price periods available",
           "request": {
             "method": "GET",
             "header": [],
@@ -186,7 +186,7 @@
               "script": {
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('All CAGR periods are explicitly unavailable', () => {",
+                  "pm.test('All reference price periods are explicitly unavailable', () => {",
                   "  pm.response.json().periods.forEach(item => pm.expect(item.available).to.be.false);",
                   "});"
                 ],

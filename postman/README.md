@@ -1,30 +1,15 @@
-# Postman test suite
+# DailyBars Postman suites
 
-This collection tests the local API using synthetic data only. It covers all four history boundaries and an invalid symbol:
+## External HTTPS
 
-| Symbol | Synthetic history | Expected CAGR availability |
-| --- | ---: | --- |
-| `LONG.AU` | 11 years | 3, 5 and 10 years |
-| `MID8.AU` | 8 years | 3 and 5 years |
-| `MID4.AU` | 4 years | 3 years |
-| `NEW.AU` | 60 days | None |
-| `INVALID.AU` | Not seeded | HTTP 404 |
+Import [external collection](DailyBars.external.postman_collection.json) and [external environment](DailyBars.external.postman_environment.json). Select **DailyBars External**. The HTTPS base URL is prefilled. Fill cfAccessClientId and cfAccessClientSecret in the environment's local values. The collection sends only those two credentials. Start with **Symbol snapshot** and then run the suite.
 
-## Prepare the API
+## Local live API
 
-Keep `ASX_PROVIDER=simulated` in the local `.env`, set a private `ASX_API_TOKEN`, and run:
+On HOMESERVER import the [local collection](DailyBars.local.postman_collection.json) and [local environment](DailyBars.local.postman_environment.json). Select **DailyBars Local** and set apiToken to ASX_API_TOKEN in the local environment. The collections include price, history, refresh-status and missing-symbol examples.
 
-```powershell
-.\.venv\Scripts\asx-data-feed.exe seed-demo
-.\.venv\Scripts\asx-data-feed.exe serve
-```
+## Synthetic regression
 
-## Run in Postman
+The [original collection](ASXDataFeed.postman_collection.json) and [synthetic environment](ASXDataFeed.local.postman_environment.json) check listing ages and a missing ticker. Run seed-demo and serve with a separate simulated database/port. Point its environment at that simulated server.
 
-1. Import `ASXDataFeed.postman_collection.json`.
-2. Import `ASXDataFeed.local.postman_environment.json`.
-3. Select the **ASXDataFeed Local** environment.
-4. Set its `apiToken` current value to the same value as `ASX_API_TOKEN` in `.env`.
-5. Run the complete **ASXDataFeed V1** collection.
-
-The environment file contains no credential. Do not export and commit an environment after adding a real token.
+[API and status guide](../docs/API.md)

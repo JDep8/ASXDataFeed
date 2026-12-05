@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from .eodhd import ProviderError
+
+
+def fetch_announced_dividends(key: str, symbols: tuple[str, ...], today: date) -> dict[str, list[dict]]:
+    names = {f"ASX:{symbol.removesuffix('.AU')}": symbol for symbol in symbols}
+    query = urlencode({
+        "symbols": ",".join(names),
+        "from": (today - timedelta(days=180)).isoformat(),
+        "to": (today + timedelta(days=365)).isoformat(),
+    })
+    request = Request(
+        f"https://api.quova.io/v1/dividends?{query}",
+        headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
+    )
+    try:
+        with urlopen(request, timeout=15) as response:
+            payload = json.load(response)
+    except HTTPError as exc:
+        raise ProviderError(f"Quova returned HTTP {exc.code}") from None
+    except (URLError, TimeoutError, ValueError):
+        raise ProviderError("Quova request failed") from None
+
+    results = {}
+    for listing in payload.get("data", []):
+        symbol = names.get(listing.get("symbol"))
+        if not symbol:
+            continue
+        events = []
+        for item in listing.get("dividends", []):
+            au = item.get("au") or {}
+            events.append({
+                "ex_date": item.get("exDate"),
+                "record_date": item.get("recordDate"),
+                "declared_date": item.get("declaredDate"),
+                "payment_date": item.get("payDate"),
+                "amount_per_share": item.get("amount"),
+                "currency": item.get("currency"),
+                "status": item.get("status"),
+                "type": item.get("type"),
+                "franked_percent": au.get("frankedPct"),
+                "franking_credit_per_share": au.get("frankingCredit"),
+                "source": "quova",
+            })
+        results[symbol] = events
+    return results

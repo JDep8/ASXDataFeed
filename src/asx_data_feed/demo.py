@@ -12,10 +12,16 @@ DEMO_SYMBOLS = {
     "MID4.AU": 4,
 }
 NEW_SYMBOL = "NEW.AU"
+DEMO_SYMBOL_NAMES = {
+    "LONG.AU": "Long History (Demo)",
+    "MID8.AU": "Eight-Year History (Demo)",
+    "MID4.AU": "Four-Year History (Demo)",
+    "NEW.AU": "New Listing (Demo)",
+}
 
 
 def seed_demo_database(database: Database, as_of: date) -> dict[str, int]:
-    """Seed synthetic histories that exercise each CAGR availability boundary."""
+    """Seed synthetic histories that exercise each historical price availability boundary."""
     provider = SimulatedProvider()
     counts: dict[str, int] = {}
     for symbol, years in DEMO_SYMBOLS.items():

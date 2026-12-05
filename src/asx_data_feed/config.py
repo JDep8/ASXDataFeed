@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +29,11 @@ class Settings:
     log_level: str
     eodhd_api_token: str | None
     eodhd_base_url: str
+    cloudflare_access_issuer: str = ""
+    cloudflare_access_audience: str = ""
+    quova_api_key: str = ""
+    quova_monthly_credits: int = 2000
+    managed_ingestion: bool = False
 
     @classmethod
     def from_env(cls, *, load_dotenv: bool = True) -> Settings:
@@ -49,6 +55,11 @@ class Settings:
             host=os.getenv("ASX_HOST", "127.0.0.1"),
             port=int(os.getenv("ASX_PORT", "8000")),
             log_level=os.getenv("ASX_LOG_LEVEL", "INFO").upper(),
+            quova_api_key=os.getenv("QUOVA_API_KEY", ""),
+            quova_monthly_credits=int(os.getenv("QUOVA_MONTHLY_CREDITS", "2000")),
+            managed_ingestion=os.getenv("ASX_MANAGED_INGESTION", "false").lower() == "true",
+            cloudflare_access_issuer=os.getenv("ASX_CLOUDFLARE_ACCESS_ISSUER", "").rstrip("/"),
+            cloudflare_access_audience=os.getenv("ASX_CLOUDFLARE_ACCESS_AUDIENCE", ""),
             eodhd_api_token=os.getenv("EODHD_API_TOKEN") or None,
             eodhd_base_url=os.getenv("EODHD_BASE_URL", "https://eodhd.com/api").rstrip(
                 "/"
@@ -58,6 +69,16 @@ class Settings:
     def validate_api(self) -> None:
         if len(self.api_token) < 24:
             raise ValueError("ASX_API_TOKEN must be set to at least 24 characters")
+
+        if self.cloudflare_access_issuer or self.cloudflare_access_audience:
+            if not (
+                re.fullmatch(
+                    r"https://[a-z0-9-]+\.cloudflareaccess\.com",
+                    self.cloudflare_access_issuer,
+                )
+                and re.fullmatch(r"[a-f0-9]{64}", self.cloudflare_access_audience)
+            ):
+                raise ValueError("Configure a Cloudflare Access team issuer and application AUD tag")
 
     def validate_provider(self) -> None:
         if self.provider == "eodhd" and not self.eodhd_api_token:
