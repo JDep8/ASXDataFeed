@@ -544,6 +544,24 @@ class MarketSync:
         else:
             raise ValueError(f"Unknown job kind: {kind}")
 
+    def run_franking_batch(self, first: dict, today: date) -> None:
+        jobs = [first]
+        while len(jobs) < 10 and (job := self.store.claim("quova_history")):
+            jobs.append(job)
+        symbols = tuple(job["symbol"] for job in jobs)
+        failure = None
+        try:
+            self.load_quova(symbols, today, historical=True)
+        except QuotaUnavailable as exc:
+            for job in jobs:
+                self.store.finish(job, str(exc), quota=True)
+            return
+        except ProviderError as exc:
+            failure = str(exc)
+        for job in jobs:
+            _, result = self.store.cached("quova_history", job["symbol"])
+            self.store.finish(job, None if result.get("complete") else failure)
+
     def queue_backfill(self, today: date) -> None:
         start = default_history_start(today, 10).isoformat()
         with self.database.connect() as conn:
@@ -633,6 +651,9 @@ class MarketSync:
             if not job:
                 break
             try:
+                if job["kind"] == "quova_history":
+                    self.run_franking_batch(job, now.date())
+                    continue
                 self.run_job(job, now.date())
             except QuotaUnavailable as exc:
                 self.store.finish(job, str(exc), quota=True)
