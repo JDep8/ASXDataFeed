@@ -20,12 +20,14 @@ URLS = {
 
 
 def get(url):
+    """Fetch a public resource with TLS verification, redirects, and a timeout."""
     response = httpx.get(url, timeout=30, follow_redirects=True)
     response.raise_for_status()
     return response
 
 
 def fetch(name):
+    """Download and normalize one named public dataset into API-ready fields."""
     url = URLS[name]
     try:
         response = get(url)
@@ -96,6 +98,8 @@ def fetch(name):
 
 
 def entity_candidates(section, names):
+    """Match normalized names while retaining candidate-only identity status."""
+
     def normalize(value):
         return re.sub(r"\bLTD\.?$", "LIMITED", str(value).upper().strip())
 

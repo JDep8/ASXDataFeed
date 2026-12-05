@@ -1,3 +1,5 @@
+"""Calculate date-based historical reference prices from stored daily bars."""
+
 from __future__ import annotations
 
 import math
@@ -11,7 +13,10 @@ def _anniversary(value: date, years: int) -> date:
         return value.replace(year=value.year - years, day=28)
 
 
-def historical_price_periods(rows: list[dict], periods: tuple[int, ...] = (3, 5, 10)) -> dict:
+def historical_price_periods(
+    rows: list[dict], periods: tuple[int, ...] = (3, 5, 10)
+) -> dict:
+    """Return available price reference points for each requested anniversary."""
     if not rows:
         raise ValueError("no price history available")
     ordered = sorted(rows, key=lambda row: row["trading_date"])
@@ -53,7 +58,8 @@ def historical_price_periods(rows: list[dict], periods: tuple[int, ...] = (3, 5,
                 "split_adjusted_start_close": split_adjusted_start,
                 "end_date": end_date.isoformat(),
                 "end_close": float(end_row["close"]),
-                "start_adjusted_close": start_row.get("adjusted_close") or start_row["close"],
+                "start_adjusted_close": start_row.get("adjusted_close")
+                or start_row["close"],
                 "end_adjusted_close": end_row.get("adjusted_close") or end_row["close"],
             }
         )

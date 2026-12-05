@@ -1,3 +1,5 @@
+"""Command-line entry points for serving, ingestion, maintenance, and backups."""
+
 from __future__ import annotations
 
 import argparse
@@ -32,7 +34,9 @@ def _parser() -> argparse.ArgumentParser:
     demo.add_argument("--date", type=date.fromisoformat, default=date.today())
     subparsers.add_parser("serve", help="Run the API server")
     subparsers.add_parser("backup", help="Save a verified SQLite backup")
-    subparsers.add_parser("sync-worker", help="Run the market refresh and history queue")
+    subparsers.add_parser(
+        "sync-worker", help="Run the market refresh and history queue"
+    )
     refresh = subparsers.add_parser("sync-market", help="Refresh the whole ASX session")
     refresh.add_argument("--date", type=date.fromisoformat)
     subparsers.add_parser(
@@ -42,6 +46,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse a command, load settings, and execute the selected operation."""
     args = _parser().parse_args(argv)
     if args.command == "generate-token":
         print(secrets.token_urlsafe(48))
@@ -86,7 +91,9 @@ def main(argv: list[str] | None = None) -> int:
         backup.close()
         temporary.replace(target)
         warehouse.save("backup", "local", {"file": target.name})
-        for expired in sorted(folder.glob(f"{database.path.stem}-*.db"), reverse=True)[4:]:
+        for expired in sorted(folder.glob(f"{database.path.stem}-*.db"), reverse=True)[
+            4:
+        ]:
             expired.unlink()
         print(f"Verified backup: {target.name}")
         return 0

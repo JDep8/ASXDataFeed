@@ -71,7 +71,8 @@ def test_authenticated_read_only_api(tmp_path):
     assert with_history["periods"] == payload["periods"]
     assert with_history["history"]["count"] == 2
     assert [bar["trading_date"] for bar in with_history["history"]["items"]] == [
-        "2025-01-02", "2025-01-03"
+        "2025-01-02",
+        "2025-01-03",
     ]
     assert with_history["history"]["items"][-1] == latest.json()
 
@@ -81,9 +82,12 @@ def test_authenticated_read_only_api(tmp_path):
     assert empty_history["latest_quote"] == latest.json()
     assert empty_history["history"]["items"] == []
     for invalid in ("bad-date", "9999-01-01"):
-        assert client.get(
-            "/v1/returns/BHP.AU", params={"start": invalid}, headers=headers
-        ).status_code == 422
+        assert (
+            client.get(
+                "/v1/returns/BHP.AU", params={"start": invalid}, headers=headers
+            ).status_code
+            == 422
+        )
     assert client.post("/v1/symbols", headers=headers).status_code == 405
 
 
@@ -116,7 +120,8 @@ def test_cloudflare_access_uses_signed_application_identity(tmp_path, monkeypatc
     )
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     monkeypatch.setattr(
-        jwt.PyJWKClient, "get_signing_key_from_jwt",
+        jwt.PyJWKClient,
+        "get_signing_key_from_jwt",
         lambda self, token: SimpleNamespace(key=private_key.public_key()),
     )
     expires = datetime.now(UTC) + timedelta(minutes=1)
@@ -130,18 +135,35 @@ def test_cloudflare_access_uses_signed_application_identity(tmp_path, monkeypatc
 
     assert request(claims).status_code == 200
     assert request({**claims, "aud": ["other-app"]}).status_code == 401
-    assert request({**claims, "iss": "https://other.cloudflareaccess.com"}).status_code == 401
+    assert (
+        request({**claims, "iss": "https://other.cloudflareaccess.com"}).status_code
+        == 401
+    )
     assert request({**claims, "exp": expires - timedelta(minutes=2)}).status_code == 401
-    assert request(claims, rsa.generate_private_key(public_exponent=65537, key_size=2048)).status_code == 401
-    assert client.get(endpoint, headers={"Cf-Access-Client-Id": "unverified"}).status_code == 401
-    assert client.get(endpoint, headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 200
-
+    assert (
+        request(
+            claims, rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        ).status_code
+        == 401
+    )
+    assert (
+        client.get(endpoint, headers={"Cf-Access-Client-Id": "unverified"}).status_code
+        == 401
+    )
+    assert (
+        client.get(endpoint, headers={"Authorization": f"Bearer {TOKEN}"}).status_code
+        == 200
+    )
 
     def request_dashboard(payload):
         assertion = jwt.encode(payload, private_key, algorithm="RS256")
         return client.get("/dashboard", headers={"Cf-Access-Jwt-Assertion": assertion})
 
-    browser_claims = {**claims, "aud": [dashboard_audience], "email": "operator@example.com"}
+    browser_claims = {
+        **claims,
+        "aud": [dashboard_audience],
+        "email": "operator@example.com",
+    }
     assert request_dashboard(browser_claims).status_code == 200
     assert request_dashboard({**browser_claims, "email": ""}).status_code == 404
     assert request_dashboard({**browser_claims, "aud": [audience]}).status_code == 404

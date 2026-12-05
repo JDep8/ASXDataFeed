@@ -1,3 +1,5 @@
+"""Live market-data adapter with quota hooks and sanitized network failures."""
+
 from __future__ import annotations
 
 import json
@@ -11,10 +13,13 @@ from .base import MarketDataProvider
 
 
 class ProviderError(RuntimeError):
-    pass
+    """Represent an upstream or validation failure without exposing credentials."""
+
 
 
 class EodhdProvider(MarketDataProvider):
+    """Fetch and normalize market listings, bars, distributions, and quotes."""
+
     def __init__(
         self, api_token: str, base_url: str = "https://eodhd.com/api", timeout: int = 30
     ):
@@ -32,7 +37,9 @@ class EodhdProvider(MarketDataProvider):
         }
         if endpoint == "eod":
             parameters["period"] = "d"
-        payload = self._request(f"{endpoint}/{quote(symbol.upper(), safe='.')}", parameters)
+        payload = self._request(
+            f"{endpoint}/{quote(symbol.upper(), safe='.')}", parameters
+        )
         if not isinstance(payload, list):
             raise ProviderError(f"EODHD {endpoint} response was not a list")
         return payload
@@ -40,11 +47,13 @@ class EodhdProvider(MarketDataProvider):
     def _request(self, path: str, parameters: dict | None = None) -> object:
         if self.reserve_request and path != "user":
             self.reserve_request(100 if path.startswith("eod-bulk-last-day/") else 1)
-        query = urlencode({
-            **(parameters or {}),
-            "api_token": self.api_token,
-            "fmt": "json",
-        })
+        query = urlencode(
+            {
+                **(parameters or {}),
+                "api_token": self.api_token,
+                "fmt": "json",
+            }
+        )
         url = f"{self.base_url}/{path}?{query}"
         request = Request(
             url, headers={"Accept": "application/json", "User-Agent": "ASXDataFeed/0.1"}
@@ -54,7 +63,7 @@ class EodhdProvider(MarketDataProvider):
                 payload = json.load(response)
         except HTTPError as exc:
             raise ProviderError(f"EODHD returned HTTP {exc.code}") from None
-        except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        except (URLError, TimeoutError, json.JSONDecodeError):
             raise ProviderError("EODHD request or response parsing failed") from None
         return payload
 
@@ -88,8 +97,17 @@ class EodhdProvider(MarketDataProvider):
             **{
                 field: payload.get(field)
                 for field in (
-                    "code", "timestamp", "gmtoffset", "open", "high", "low", "close",
-                    "volume", "previousClose", "change", "change_p",
+                    "code",
+                    "timestamp",
+                    "gmtoffset",
+                    "open",
+                    "high",
+                    "low",
+                    "close",
+                    "volume",
+                    "previousClose",
+                    "change",
+                    "change_p",
                 )
             },
         }
@@ -115,7 +133,9 @@ class EodhdProvider(MarketDataProvider):
                     }
                 )
             except (KeyError, TypeError, ValueError):
-                raise ProviderError(f"Invalid EODHD dividend row for {symbol}") from None
+                raise ProviderError(
+                    f"Invalid EODHD dividend row for {symbol}"
+                ) from None
         return sorted(events, key=lambda row: row["date"])
 
     def fetch_eod(self, symbol: str, start: date, end: date) -> list[EodBar]:

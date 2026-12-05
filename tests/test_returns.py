@@ -41,9 +41,12 @@ def test_historical_closes_and_split_adjustments():
 
 
 def test_unavailable_periods_are_explicit():
-    result = historical_price_periods([_row(date(2024, 1, 2), 100), _row(date(2025, 1, 2), 110)])
+    result = historical_price_periods(
+        [_row(date(2024, 1, 2), 100), _row(date(2025, 1, 2), 110)]
+    )
     assert all(
-        item == {
+        item
+        == {
             "years": years,
             "target_date": date(2025 - years, 1, 2).isoformat(),
             "available": False,

@@ -1,3 +1,5 @@
+"""Manage scheduled market refresh, durable enrichment jobs, and retries."""
+
 from __future__ import annotations
 
 import logging
@@ -17,10 +19,13 @@ logger = logging.getLogger(__name__)
 
 
 def sydney_now() -> datetime:
+    """Return the current wall-clock time in the exchange's local time zone."""
     return datetime.now(ZoneInfo("Australia/Sydney"))
 
 
 class MarketSync:
+    """Coordinate quota-aware fetching and independent persistent background jobs."""
+
     def __init__(self, settings: Settings, warehouse: Warehouse):
         self.settings = settings
         self.store = warehouse
@@ -43,7 +48,10 @@ class MarketSync:
             self.store.save(
                 "provider_status",
                 "eodhd",
-                {"ok": False, "error": f"EODHD quota check unavailable ({type(exc).__name__})"},
+                {
+                    "ok": False,
+                    "error": f"EODHD quota check unavailable ({type(exc).__name__})",
+                },
             )
             daily_limit = 0
         else:
@@ -425,6 +433,7 @@ class MarketSync:
 def freshness(
     warehouse: Warehouse, symbol: str, quote_requested: bool, quova_enabled: bool
 ) -> dict:
+    """Report section freshness and enqueue stale maintenance without waiting."""
     now = time.time()
     result = {}
     current = sydney_now()

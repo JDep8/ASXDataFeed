@@ -1,3 +1,5 @@
+"""Validated data models shared by provider adapters and storage."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,6 +8,8 @@ from datetime import date
 
 @dataclass(frozen=True, slots=True)
 class EodBar:
+    """One normalized daily OHLCV bar with corporate-action adjustments."""
+
     symbol: str
     date: date
     open: float

@@ -1,3 +1,5 @@
+"""SQLite-backed cache, durable job queue, quotas, and coverage tracking."""
+
 from __future__ import annotations
 
 import json
@@ -42,10 +44,13 @@ CREATE INDEX IF NOT EXISTS quota_requests_time ON quota_requests(started_at);
 
 
 class QuotaUnavailable(RuntimeError):
-    pass
+    """Signal that a job should wait for the next available provider quota."""
+
 
 
 class Warehouse:
+    """Store cached sections and coordinate retriable work across processes."""
+
     def __init__(self, database: Database):
         self.database = database
 
@@ -255,4 +260,5 @@ class Warehouse:
 
 
 def utc_stamp(value: float) -> str | None:
+    """Format a Unix timestamp as an ISO-8601 UTC value or return null."""
     return datetime.fromtimestamp(value, UTC).isoformat() if value else None

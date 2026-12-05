@@ -1,3 +1,5 @@
+"""Deterministic synthetic provider used only for demos and regression tests."""
+
 from __future__ import annotations
 
 import hashlib

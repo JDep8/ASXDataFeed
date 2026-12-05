@@ -1,3 +1,5 @@
+"""SQLite schema and persistence for listings, daily bars, and historical events."""
+
 from __future__ import annotations
 
 import json
@@ -48,6 +50,8 @@ CREATE TABLE IF NOT EXISTS symbol_listings (
 
 
 class Database:
+    """Persist and query validated market observations in one SQLite database."""
+
     def __init__(self, path: Path | str):
         self.path = Path(path)
 
@@ -73,12 +77,15 @@ class Database:
                 "SELECT 1 FROM eod_prices WHERE source <> ? LIMIT 1", (source,)
             ).fetchone()
         if other:
-            raise ValueError("Database contains prices from another provider. Use a separate database.")
+            raise ValueError(
+                "Database contains prices from another provider. Use a separate database."
+            )
 
     def dividend_history(self, symbol: str) -> list[dict]:
         with self.connect() as connection:
             row = connection.execute(
-                "SELECT events_json FROM dividend_history WHERE symbol=?", (symbol.upper(),)
+                "SELECT events_json FROM dividend_history WHERE symbol=?",
+                (symbol.upper(),),
             ).fetchone()
         return json.loads(row["events_json"]) if row else []
 
@@ -103,21 +110,27 @@ class Database:
             if connection.execute(
                 "SELECT 1 FROM eod_prices WHERE source <> ? LIMIT 1", (source,)
             ).fetchone():
-                raise ValueError("Database contains prices from another provider. Use a separate database.")
+                raise ValueError(
+                    "Database contains prices from another provider. Use a separate database."
+                )
             connection.executemany(
                 """INSERT INTO symbols(symbol, updated_at) VALUES (?, ?)
                    ON CONFLICT(symbol) DO UPDATE SET updated_at=excluded.updated_at""",
                 [(symbol, now) for symbol in symbols],
             )
-            conflict = """DO UPDATE SET
+            conflict = (
+                """DO UPDATE SET
                        open=excluded.open, high=excluded.high, low=excluded.low,
                        close=excluded.close, adjusted_close=excluded.adjusted_close,
                        volume=excluded.volume, dividend=excluded.dividend,
                        split_ratio=excluded.split_ratio, source=excluded.source,
-                       ingested_at=excluded.ingested_at""" if overwrite else """DO UPDATE SET
+                       ingested_at=excluded.ingested_at"""
+                if overwrite
+                else """DO UPDATE SET
                        open=excluded.open, high=excluded.high, low=excluded.low,
                        close=excluded.close, volume=excluded.volume,
                        ingested_at=excluded.ingested_at"""
+            )
             connection.executemany(
                 f"""INSERT INTO eod_prices(
                        symbol, trading_date, open, high, low, close, adjusted_close,
@@ -146,19 +159,27 @@ class Database:
                 connection.executemany(
                     """INSERT INTO dividend_history(symbol, events_json) VALUES (?, ?)
                        ON CONFLICT(symbol) DO UPDATE SET events_json=excluded.events_json""",
-                    [(symbol.upper(), json.dumps(events)) for symbol, events in dividends.items()],
+                    [
+                        (symbol.upper(), json.dumps(events))
+                        for symbol, events in dividends.items()
+                    ],
                 )
             if listings:
                 connection.executemany(
                     """INSERT INTO symbol_listings(symbol, metadata_json) VALUES (?, ?)
                        ON CONFLICT(symbol) DO UPDATE SET metadata_json=excluded.metadata_json""",
-                    [(symbol, json.dumps(details)) for symbol, details in listings.items()],
+                    [
+                        (symbol, json.dumps(details))
+                        for symbol, details in listings.items()
+                    ],
                 )
                 connection.executemany(
                     """UPDATE symbols SET name=COALESCE(?, name), currency=COALESCE(?, currency)
                        WHERE symbol=?""",
-                    [(details["name"], details["currency"], symbol)
-                     for symbol, details in listings.items()],
+                    [
+                        (details["name"], details["currency"], symbol)
+                        for symbol, details in listings.items()
+                    ],
                 )
         return len(bars)
 

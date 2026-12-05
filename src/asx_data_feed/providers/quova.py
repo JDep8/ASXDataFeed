@@ -1,3 +1,5 @@
+"""Fetch and normalize announced distribution events for requested symbols."""
+
 from __future__ import annotations
 
 import json
@@ -12,6 +14,7 @@ from .eodhd import ProviderError
 def fetch_announced_dividends(
     key: str, symbols: tuple[str, ...], today: date
 ) -> dict[str, list[dict]]:
+    """Fetch upcoming and recently announced per-symbol distribution events."""
     names = {f"ASX:{symbol.removesuffix('.AU')}": symbol for symbol in symbols}
     query = urlencode(
         {

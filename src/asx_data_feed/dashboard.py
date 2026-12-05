@@ -1,3 +1,5 @@
+"""Render a read-only operations dashboard from stored service observations."""
+
 from __future__ import annotations
 
 import html
@@ -239,6 +241,7 @@ def _quota(label: str, used: int, limit: int, cycle: str, period: str) -> str:
 def render_dashboard(
     store: Warehouse | None, database: Path, *, quova_limit: int = 2000
 ) -> str:
+    """Build dashboard HTML without contacting external data services."""
     now = datetime.now(SYDNEY)
     free = disk_usage(database.resolve().parent).free / 1024**3
     sections = ""

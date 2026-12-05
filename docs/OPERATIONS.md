@@ -39,20 +39,39 @@ https://dash.cloudflare.com/. Domain registration is managed in VentraIP VIPcont
 
 ## Restart and release checks
 
-Both services start automatically. Windows recovery restarts the API after
-10 or 30 seconds and the connector after 20 seconds. The three managed tasks
-run as LOCAL SERVICE with missed starts enabled. An interactive login is
-unnecessary. Use elevated PowerShell to inspect task results. Allow a worker
-cycle after startup and confirm its heartbeat advances. Check the dashboard
-through email sign-in and run the external Postman suite with service credentials.
-An unauthenticated redirect or denial alone only checks the gateway.
+Both Windows services use Automatic startup. The API runs as LocalService;
+Windows recovery restarts it after 10 and 30 seconds. The tunnel connector runs
+as LocalSystem and has a 20-second recovery action. The last configured
+recovery action repeats after subsequent process failures. The three managed
+tasks run as LocalService. The market worker runs every five minutes and has an
+AtStartup trigger; daily ingestion and backup use StartWhenAvailable so a
+missed schedule can run when the computer is available again. Task actions
+retry failures three times at five-minute intervals. An interactive login is
+unnecessary.
+
+After installing or updating tasks, use elevated PowerShell to run
+`scripts/register-market-tasks.ps1`; it now stops if it is not elevated and
+verifies each registration. Confirm all three task states are Ready. After a
+reboot, run `scripts/verify-startup.ps1`. It checks service startup modes,
+scheduled task presence/state, the worker's startup trigger, local health, and
+the updated dashboard. Allow
+one worker cycle and confirm its heartbeat advances. Run the external Postman
+suite with service credentials to validate authentication; an unauthenticated
+denial only checks the gateway.
+
+Automatic startup and recovery reduce normal restart failures, but cannot
+guarantee service during power loss, operating-system failure, disk exhaustion,
+or upstream data/network outages. Independent jobs record failures and retry
+without stopping unrelated API sections.
 
 The production database is data/asx_real.db. The backup command keeps four
 verified copies in data/backups. For disk-loss recovery, copy a completed
 backup to separate protected storage and preserve configuration in a secret
 store. Git contains neither credentials nor the database.
 
-Before deploying, run pytest and pip check in the project virtual environment.
+Before deploying, run Ruff, pytest, pip check, and pip-audit in the project
+virtual environment. `pip-audit --skip-editable` audits installed dependencies;
+the local project itself is not a package on the public package index.
 Restart ASXDataFeedService after API changes. Scheduled processes pick up code
 on their next run. Check both Postman suites for live data, then compare the
 local commit with origin/main. To roll back a release, restore the last known
@@ -78,8 +97,11 @@ working code and dependencies, checking database compatibility before restart.
 
 ```powershell
 Get-Service ASXDataFeedService,Cloudflared | Select-Object Name,Status,StartType
-Get-ScheduledTask -TaskName 'ASXDataFeed*' | Get-ScheduledTaskInfo
+Get-ScheduledTask -TaskName 'ASXDataFeed Market Worker','ASXDataFeed Daily Ingestion','ASXDataFeed Database Backup' | Select-Object TaskName,State
+sc.exe qfailure ASXDataFeedService
+sc.exe qfailure Cloudflared
 Invoke-RestMethod http://127.0.0.1:8000/health
+.\scripts\verify-startup.ps1
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 

@@ -18,7 +18,7 @@ tokens in this file.
 | SEC company facts | Implemented, mapping-limited | Public data.sec.gov requests use the approved `SEC_CONTACT_EMAIL`; no SEC API key is required. Only securities with a usable CIK can be queried. Facts are returned as SEC XBRL data, not normalized Australian accounting statements. |
 | OpenFIGI and GLEIF identifiers | Implemented, mapping-limited | OpenFIGI maps a listing ISIN. GLEIF resolves a 20-character LEI from the profile. No key is configured; OpenFIGI's unauthenticated rate limit applies. |
 | Clinical trial lookup | Implemented, match quality unverified | ClinicalTrials.gov v2 is queried for health-sector symbols by sponsor name. Search matches need review; they do not prove an issuer relationship. |
-| GDELT company news | Implemented, best-effort | Public query is rate-limited locally; upstream 429/availability failures are isolated to the news section. Name matching can be ambiguous. |
+| GDELT company news | Implemented and connection verified | A BHP.AU news refresh completed successfully on 6 December 2026 and returned a valid empty result for the preceding month. Public query is rate-limited locally; upstream 429/availability failures are isolated to the news section. Name matching can be ambiguous. |
 | ABS CPI, RBA yields, World Bank commodity series | Implemented as shared macro sections | Cached per market, not a company-specific fundamental. The response contains the latest parsed observations. |
 | ATO corporate transparency and CER emissions | Implemented as candidate matches | Legal-name matches are explicitly `identity_verified: false`. Do not use candidates as verified issuer facts. |
 | Shorted / ASIC short-interest | Deliberately not integrated | Shorted requires authenticated automated API access. Its current terms prohibit mirroring/copying website materials to another server, so do not cache or expose it through DailyBars without explicit written permission and an approved access plan. No token is requested or stored. |
@@ -99,8 +99,11 @@ retry the session. Track `listed_symbols`, `priced_symbols`, `daily_bars`,
 - [ ] After a worker cycle, review dashboard source health, last market date,
       backfill coverage, disk and quota. Do not treat a checked but unavailable
       section as populated data.
-- [ ] Verify the installed Windows schedule is 16:30 Sydney local time and that
-      the API, tunnel, worker and backup task start after reboot.
+- [ ] From elevated PowerShell, rerun `scripts/register-market-tasks.ps1` after
+      this release. The current non-elevated verification session cannot see
+      the three scheduled tasks. Confirm their Ready state, startup trigger for
+      the market worker, 16:30 Sydney ingestion, and missed-start backup.
+- [ ] Verify the API, tunnel, worker and backup task start after a full reboot.
 - [ ] Obtain written Shorted permission and an authorized access plan before
       reconsidering short-interest integration. No purchase or caching is active.
 - [ ] Evaluate an optional weekly response view only if client bandwidth or

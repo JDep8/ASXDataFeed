@@ -31,6 +31,7 @@ IMPORTS = (
 
 
 def section(store, name, symbol, days=30, enabled=True):
+    """Return cached section data and queue a refresh when its TTL has passed."""
     checked, payload = store.cached("research:" + name, symbol)
     result = {"checked_at": utc_stamp(checked), **payload}
     if not enabled:
@@ -48,6 +49,7 @@ def section(store, name, symbol, days=30, enabled=True):
 
 
 def read_json(url, *, params=None, headers=None, body=None):
+    """Perform a bounded JSON request and raise a sanitized provider error."""
     try:
         response = httpx.request(
             "POST" if body else "GET",
@@ -73,6 +75,7 @@ def read_json(url, *, params=None, headers=None, body=None):
 
 
 def refresh(sync, name, symbol, today):
+    """Refresh one isolated enrichment job and persist its status and payload."""
     store = sync.store
     cache_key = "research:" + name
     ticker = "ASX:" + symbol.removesuffix(".AU")
@@ -224,14 +227,17 @@ def refresh(sync, name, symbol, today):
 
 
 def ratio(a, b):
+    """Calculate a ratio only when both values and a positive denominator exist."""
     return a / b if a is not None and b is not None and b > 0 else None
 
 
 def values(period):
+    """Map normalized statement line items to their reported values."""
     return {v["lineItem"]: v.get("value") for v in period.get("values", [])}
 
 
 def fundamentals(store, symbol, listing, period, enabled):
+    """Assemble normalized financial statements and safely derivable ratios."""
     profile = section(store, "profiles", symbol, 90, enabled)
     result = {"symbol": symbol, "profile": profile, "period": period, "ratios": None}
     if (listing.get("instrument_type") or "").lower() in ("etf", "fund"):
@@ -339,6 +345,7 @@ def fundamentals(store, symbol, listing, period, enabled):
 
 
 def session_on_or_before(store, day):
+    """Resolve a date to a known exchange session or the preceding weekday."""
     calendar = store.cached("research:sessions", "AU")[1].get("data") or {}
     dates = sorted(r["date"] for r in calendar.get("sessions", []))
     if dates and dates[0] <= str(day) <= dates[-1]:
@@ -349,6 +356,7 @@ def session_on_or_before(store, day):
 
 
 def coverage(store):
+    """Summarize stored symbol/bar coverage and free database-drive space."""
     import shutil
 
     with store.database.connect() as conn:
@@ -367,6 +375,7 @@ def coverage(store):
 
 
 def analytics(rows, events, currency, today):
+    """Compute trailing price, volatility, drawdown, and dividend measures."""
     last = rows[-1]
     day = date.fromisoformat(last["trading_date"])
     cutoff = str(day - timedelta(days=364))
@@ -439,6 +448,7 @@ def analytics(rows, events, currency, today):
 
 
 def holdings_summary(rows, other):
+    """Summarize imported holdings and optional overlap with another fund."""
     weights = {}
     sectors = {}
     countries = {}
@@ -468,6 +478,7 @@ def holdings_summary(rows, other):
 
 
 def context(store, symbol, listing, enabled, compare):
+    """Assemble independent research sections with their own freshness states."""
     result = {"symbol": symbol}
     for name, days in (("profiles", 90), ("corporate-actions", 7), ("metrics", 7)):
         result[name] = section(store, name, symbol, days, enabled)

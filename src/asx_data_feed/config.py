@@ -1,3 +1,5 @@
+"""Load and validate local service configuration without logging secrets."""
+
 from __future__ import annotations
 
 import os
@@ -20,6 +22,8 @@ def _load_dotenv(path: Path = Path(".env")) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Settings:
+    """Typed runtime settings loaded from the process environment and local file."""
+
     api_token: str
     database_path: Path
     provider: str
@@ -58,9 +62,14 @@ class Settings:
             log_level=os.getenv("ASX_LOG_LEVEL", "INFO").upper(),
             quova_api_key=os.getenv("QUOVA_API_KEY", ""),
             quova_monthly_credits=int(os.getenv("QUOVA_MONTHLY_CREDITS", "2000")),
-            managed_ingestion=os.getenv("ASX_MANAGED_INGESTION", "false").lower() == "true",
-            cloudflare_access_issuer=os.getenv("ASX_CLOUDFLARE_ACCESS_ISSUER", "").rstrip("/"),
-            cloudflare_dashboard_audience=os.getenv("ASX_CLOUDFLARE_DASHBOARD_AUDIENCE", ""),
+            managed_ingestion=os.getenv("ASX_MANAGED_INGESTION", "false").lower()
+            == "true",
+            cloudflare_access_issuer=os.getenv(
+                "ASX_CLOUDFLARE_ACCESS_ISSUER", ""
+            ).rstrip("/"),
+            cloudflare_dashboard_audience=os.getenv(
+                "ASX_CLOUDFLARE_DASHBOARD_AUDIENCE", ""
+            ),
             cloudflare_access_audience=os.getenv("ASX_CLOUDFLARE_ACCESS_AUDIENCE", ""),
             eodhd_api_token=os.getenv("EODHD_API_TOKEN") or None,
             eodhd_base_url=os.getenv("EODHD_BASE_URL", "https://eodhd.com/api").rstrip(
@@ -72,22 +81,25 @@ class Settings:
         if len(self.api_token) < 24:
             raise ValueError("ASX_API_TOKEN must be set to at least 24 characters")
 
-        if self.cloudflare_access_issuer or self.cloudflare_access_audience:
-            if not (
-                re.fullmatch(
-                    r"https://[a-z0-9-]+\.cloudflareaccess\.com",
-                    self.cloudflare_access_issuer,
-                )
-                and re.fullmatch(r"[a-f0-9]{64}", self.cloudflare_access_audience)
-            ):
-                raise ValueError("Configure a Cloudflare Access team issuer and application AUD tag")
+        if (self.cloudflare_access_issuer or self.cloudflare_access_audience) and not (
+            re.fullmatch(
+                r"https://[a-z0-9-]+\.cloudflareaccess\.com",
+                self.cloudflare_access_issuer,
+            )
+            and re.fullmatch(r"[a-f0-9]{64}", self.cloudflare_access_audience)
+        ):
+            raise ValueError(
+                "Configure a Cloudflare Access team issuer and application AUD tag"
+            )
 
         if self.cloudflare_dashboard_audience and (
             not self.cloudflare_access_issuer
             or not re.fullmatch(r"[a-f0-9]{64}", self.cloudflare_dashboard_audience)
             or self.cloudflare_dashboard_audience == self.cloudflare_access_audience
         ):
-            raise ValueError("Configure a distinct Cloudflare Access application AUD for the dashboard")
+            raise ValueError(
+                "Configure a distinct Cloudflare Access application AUD for the dashboard"
+            )
 
     def validate_provider(self) -> None:
         if self.provider == "eodhd" and not self.eodhd_api_token:

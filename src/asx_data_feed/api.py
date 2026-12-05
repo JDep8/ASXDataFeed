@@ -1,3 +1,5 @@
+"""Authenticated HTTP routes and response assembly for DailyBars."""
+
 from __future__ import annotations
 
 import hmac
@@ -20,6 +22,7 @@ from .warehouse import Warehouse
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create the API, initialize storage, and install authentication and routes."""
     settings = settings or Settings.from_env()
     settings.validate_api()
     database = Database(settings.database_path)
@@ -384,4 +387,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def app_factory() -> FastAPI:
+    """Build the environment-configured application for the ASGI server."""
     return create_app()

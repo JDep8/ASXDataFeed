@@ -1,3 +1,5 @@
+"""Seed isolated synthetic histories for regression and API examples."""
+
 from __future__ import annotations
 
 from datetime import date, timedelta

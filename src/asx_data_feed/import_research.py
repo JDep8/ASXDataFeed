@@ -13,6 +13,7 @@ from .warehouse import Warehouse
 
 
 def load(store, records):
+    """Validate all dated records before storing their current import snapshots."""
     universe = store.cached("universe", "AU")[1]
     for record in records:
         kind, symbol, data = record["kind"], record["symbol"], record["data"]
