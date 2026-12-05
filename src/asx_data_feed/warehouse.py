@@ -60,13 +60,16 @@ class Warehouse:
             result = conn.execute(
                 """INSERT INTO sync_locks VALUES (?,?)
                    ON CONFLICT(name) DO UPDATE SET expires=excluded.expires
-                   WHERE expires<=?""", (name, until, now),
+                   WHERE expires<=?""",
+                (name, until, now),
             )
             return until if result.rowcount else None
 
     def release(self, name: str, lease: float) -> None:
         with self.database.connect() as conn:
-            conn.execute("DELETE FROM sync_locks WHERE name=? AND expires=?", (name, lease))
+            conn.execute(
+                "DELETE FROM sync_locks WHERE name=? AND expires=?", (name, lease)
+            )
 
     def cached(self, kind: str, symbol: str) -> tuple[float, dict]:
         with self.database.connect() as conn:
@@ -97,9 +100,11 @@ class Warehouse:
                      state=CASE WHEN state='done' THEN 'pending' ELSE state END""",
                 (kind, symbol, start),
             )
-            return dict(conn.execute(
-                "SELECT * FROM sync_jobs WHERE kind=? AND symbol=?", (kind, symbol)
-            ).fetchone())
+            return dict(
+                conn.execute(
+                    "SELECT * FROM sync_jobs WHERE kind=? AND symbol=?", (kind, symbol)
+                ).fetchone()
+            )
 
     def claim(self) -> dict | None:
         now = time.time()
@@ -108,24 +113,36 @@ class Warehouse:
             row = conn.execute(
                 """SELECT j.* FROM sync_jobs j LEFT JOIN symbol_demand d ON d.symbol=j.symbol
                    WHERE j.state IN ('pending','running','failed') AND j.next_at<=?
-                   ORDER BY CASE j.kind WHEN 'history' THEN 0 WHEN 'adjustments' THEN 1 ELSE 2 END,
+                   ORDER BY CASE WHEN j.kind='history' AND d.symbol IS NULL THEN 3
+                                 WHEN j.kind IN ('quova','adjustments') THEN 0
+                                 WHEN j.kind='history' THEN 1 ELSE 2 END,
                             COALESCE(d.last_requested,0) DESC, COALESCE(d.requests,0) DESC
-                   LIMIT 1""", (now,),
+                   LIMIT 1""",
+                (now,),
             ).fetchone()
             if row:
-                conn.execute("UPDATE sync_jobs SET state='running', next_at=? WHERE id=?",
-                             (now + 900, row["id"]))
+                conn.execute(
+                    "UPDATE sync_jobs SET state='running', next_at=? WHERE id=?",
+                    (now + 900, row["id"]),
+                )
             return dict(row) if row else None
 
-    def finish(self, job: dict, error: str | None = None, *, quota: bool = False) -> None:
+    def finish(
+        self, job: dict, error: str | None = None, *, quota: bool = False
+    ) -> None:
         with self.database.connect() as conn:
             if error:
                 attempts = job["attempts"] + (not quota)
                 delay = 900 if quota else min(86400, 60 * 2 ** min(attempts, 10))
                 conn.execute(
                     "UPDATE sync_jobs SET state=?,attempts=?,next_at=?,error=? WHERE id=?",
-                    ("pending" if quota else "failed", attempts, time.time() + delay,
-                     error, job["id"]),
+                    (
+                        "pending" if quota else "failed",
+                        attempts,
+                        time.time() + delay,
+                        error,
+                        job["id"],
+                    ),
                 )
             else:
                 conn.execute(
@@ -140,11 +157,13 @@ class Warehouse:
             conn.execute(
                 """INSERT INTO symbol_demand VALUES (?,1,?)
                    ON CONFLICT(symbol) DO UPDATE SET requests=requests+1,
-                   last_requested=excluded.last_requested""", (symbol, now),
+                   last_requested=excluded.last_requested""",
+                (symbol, now),
             )
             conn.execute(
                 """INSERT INTO symbol_requests(symbol,requested_at,requested_start,history_status)
-                   VALUES (?,?,?,?)""", (symbol, now, start, status),
+                   VALUES (?,?,?,?)""",
+                (symbol, now, start, status),
             )
 
     def reconcile(self, provider: str, period: str, used: int) -> None:
@@ -155,7 +174,9 @@ class Warehouse:
                 (provider, period, used),
             )
 
-    def reserve(self, provider: str, period: str, cost: int, budget: int, rpm: int) -> None:
+    def reserve(
+        self, provider: str, period: str, cost: int, budget: int, rpm: int
+    ) -> None:
         now = time.time()
         with self.database.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -166,7 +187,8 @@ class Warehouse:
             used = row["calls"] if row else 0
             conn.execute("DELETE FROM quota_requests WHERE started_at<=?", (now - 60,))
             recent = conn.execute(
-                "SELECT count(*) FROM quota_requests WHERE provider=?", (provider,),
+                "SELECT count(*) FROM quota_requests WHERE provider=?",
+                (provider,),
             ).fetchone()[0]
             if provider == "quova":
                 day = datetime.now(UTC).date()
@@ -192,7 +214,11 @@ class Warehouse:
             conn.execute("INSERT INTO quota_requests VALUES (?,?)", (provider, now))
 
     def history_state(
-        self, symbol: str, start: date | None, available: bool, latest: str | None = None
+        self,
+        symbol: str,
+        start: date | None,
+        available: bool,
+        latest: str | None = None,
     ) -> dict:
         from .ingestion import default_history_start
 
@@ -201,18 +227,30 @@ class Warehouse:
         # Every snapshot also promises reference prices, even for a short daily range.
         reference_start = default_history_start(anchor, 10)
         requested = min(start or reference_start, reference_start).isoformat()
-        if coverage and coverage["start"] <= requested and (not latest or coverage["through"] >= latest):
-            state = {"status": "complete", "checked_from": coverage["start"],
-                     "checked_through": coverage["through"]}
+        if (
+            coverage
+            and coverage["start"] <= requested
+            and (not latest or coverage["through"] >= latest)
+        ):
+            state = {
+                "status": "complete",
+                "checked_from": coverage["start"],
+                "checked_through": coverage["through"],
+            }
         else:
             job = self.enqueue("history", symbol, requested)
             state = {
-                "status": "failed" if job["state"] == "failed" else ("partial" if available else "pending"),
-                "job_id": job["id"], "retry_after_seconds": 60,
+                "status": "failed"
+                if job["state"] == "failed"
+                else ("partial" if available else "pending"),
+                "job_id": job["id"],
+                "retry_after_seconds": 60,
             }
             if job["error"]:
                 state["message"] = job["error"]
-        self.record_request(symbol, start.isoformat() if start else None, state["status"])
+        self.record_request(
+            symbol, start.isoformat() if start else None, state["status"]
+        )
         return state
 
 

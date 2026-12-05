@@ -10,7 +10,7 @@ $worker.Repetition.Duration = $null
 $worker.Repetition.StopAtDurationEnd = $false
 $jobs = @(
     @{ Name='ASXDataFeed Market Worker'; Command='sync-worker'; Trigger=$worker }
-    @{ Name='ASXDataFeed Daily Ingestion'; Command='sync-market'; Trigger=(New-ScheduledTaskTrigger -Daily -At '19:30') }
+    @{ Name='ASXDataFeed Daily Ingestion'; Command='sync-market'; Trigger=(New-ScheduledTaskTrigger -Daily -At '16:30') }
     @{ Name='ASXDataFeed Database Backup'; Command='backup'; Trigger=(New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '04:00') }
 )
 foreach ($job in $jobs) {

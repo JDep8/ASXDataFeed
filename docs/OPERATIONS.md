@@ -3,10 +3,11 @@
 ## Resuming development
 
 Start from [main](https://github.com/JDep8/ASXDataFeed/tree/main).
-The [API contract](API.md), [field dictionary](API-FIELDS.md) and
-[Postman suites](../postman/README.md) describe the released v1 interface.
-Fundamentals and ETF ranking are deferred to v2. For the developer ZIP, package
-API.md, API-FIELDS.md and the two DailyBars.external Postman JSON files together.
+The [API contract](API.md), [field dictionary](API-FIELDS.md),
+[data-source checklist](DATA_SOURCES_CHECKLIST.md) and
+[Postman suites](../postman/README.md) describe the current v1 interface and
+remaining source setup. For the developer ZIP, package API.md, API-FIELDS.md,
+DATA_SOURCES_CHECKLIST.md and the two DailyBars.external Postman JSON files.
 
 | Module under src/asx_data_feed | Responsibility |
 | --- | --- |
@@ -15,8 +16,10 @@ API.md, API-FIELDS.md and the two DailyBars.external Postman JSON files together
 | db.py, models.py | Bar validation, schema initialization, listing metadata and price persistence. |
 | warehouse.py | Durable jobs, coverage, request history, quota reservations and leases. |
 | market_sync.py | Sydney session selection, missed-day recovery, price repairs, cache expiry and backfill. |
+| enrichment.py, public_data.py | Independent provider enrichment, normalized financial ratios, macro datasets, cache status and storage coverage. |
+| import_research.py | Evidence-backed local imports for holdings, issuer data and regulatory extracts. |
 | providers/ | EODHD pricing, listing and corporate actions, Quova dividend announcements, and isolated synthetic fixtures. |
-| dashboard.py | HTML monitoring from stored provider checks, worker heartbeat, session, backup and queue state. |
+| dashboard.py | HTML monitoring from stored provider checks, source failures, worker heartbeat, session, backup and queue state. |
 
 Requests use cached data. Snapshot requests record demand and queue missing
 coverage through at least the ten-year anniversary even for a shorter display
@@ -84,7 +87,7 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 
 | Task | Schedule and function |
 | --- | --- |
-| ASXDataFeed Daily Ingestion | 19:30 Windows local time. Keep the Windows host on Sydney time. Bulk ASX prices and corporate actions, with missed-session reconciliation. |
+| ASXDataFeed Daily Ingestion | 16:30 Windows local time. Keep the Windows host on Sydney time. Bulk ASX prices and corporate actions, with missed-session reconciliation. |
 | ASXDataFeed Market Worker | Every five minutes. Market checks, queued history and stale requested sections. Jobs persist in SQLite. |
 | ASXDataFeed Database Backup | Sunday 04:00 Windows local time. Uses the SQLite backup facility and checks integrity. |
 

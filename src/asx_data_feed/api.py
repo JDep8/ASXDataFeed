@@ -7,15 +7,16 @@ import jwt
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from . import enrichment
 from .config import Settings
 from .dashboard import render_dashboard
 from .db import Database
 from .demo import DEMO_SYMBOL_NAMES
 from .market_sync import freshness, sydney_now
-from .warehouse import Warehouse
 from .providers.eodhd import EodhdProvider, ProviderError
 from .providers.simulated import SimulatedProvider
 from .returns import historical_price_periods
+from .warehouse import Warehouse
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -50,8 +51,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             key = access_keys.get_signing_key_from_jwt(assertion)
             return jwt.decode(
-                assertion, key.key, algorithms=["RS256"],
-                issuer=settings.cloudflare_access_issuer, audience=audience,
+                assertion,
+                key.key,
+                algorithms=["RS256"],
+                issuer=settings.cloudflare_access_issuer,
+                audience=audience,
                 options={"require": ["iss", "aud", "exp"]},
             )
         except jwt.PyJWTError:
@@ -61,7 +65,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         authorization: str | None = Header(default=None),
         cf_access_jwt_assertion: str | None = Header(default=None),
     ) -> None:
-        if access_identity(cf_access_jwt_assertion, settings.cloudflare_access_audience):
+        if access_identity(
+            cf_access_jwt_assertion, settings.cloudflare_access_audience
+        ):
             return
         scheme, _, token = (authorization or "").partition(" ")
         valid = scheme.lower() == "bearer" and hmac.compare_digest(
@@ -123,8 +129,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not identity or not identity.get("email"):
                 raise HTTPException(status_code=404)
         return HTMLResponse(
-            render_dashboard(warehouse, database.path, quova_limit=settings.quova_monthly_credits),
+            render_dashboard(
+                warehouse, database.path, quova_limit=settings.quova_monthly_credits
+            ),
             headers={"Cache-Control": "no-store"},
+        )
+
+    def research_listing(symbol):
+        if warehouse is None:
+            raise HTTPException(503, "Managed research unavailable")
+        symbol = symbol.upper()
+        listing = warehouse.cached("universe", "AU")[1].get(symbol)
+        if not listing:
+            raise HTTPException(404, "Unknown listing")
+        return symbol, listing
+
+    @app.get("/v1/financials/{symbol}", dependencies=[Depends(authenticate)])
+    def financials(
+        symbol: str,
+        period: str = Query("annual", pattern="^(annual|half|ttm|quarterly)$"),
+    ):
+        ticker, listing = research_listing(symbol)
+        return enrichment.fundamentals(
+            warehouse, ticker, listing, period, bool(settings.quova_api_key)
+        )
+
+    @app.get("/v1/research/{symbol}", dependencies=[Depends(authenticate)])
+    def research(symbol: str, compare: str | None = None):
+        ticker, listing = research_listing(symbol)
+        other = research_listing(compare)[0] if compare else None
+        return enrichment.context(
+            warehouse, ticker, listing, bool(settings.quova_api_key), other
         )
 
     @app.get("/v1/refresh-status", dependencies=[Depends(authenticate)])
@@ -140,29 +175,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "SELECT provider,period,calls FROM request_quota ORDER BY period DESC LIMIT 6"
             ).fetchall()
         return {
-            "managed_ingestion": True, "latest_market_session": session or None,
-            "jobs": [dict(row) for row in jobs], "quota": [dict(row) for row in quota],
+            "managed_ingestion": True,
+            "latest_market_session": session or None,
+            "coverage": enrichment.coverage(warehouse),
+            "jobs": [dict(row) for row in jobs],
+            "quota": [dict(row) for row in quota],
         }
 
     @app.get("/v1/returns/{symbol}", dependencies=[Depends(authenticate)])
     def returns(
         symbol: str,
-        start: date | None = Query(
-            default=None, description="First date to include in daily history (YYYY-MM-DD)."
-        ),
+        start: date | None = None,
         include_delayed_quote: bool = Query(default=False),
     ):
         today = sydney_now().date() if warehouse else date.today()
         if start and start > today:
-            raise HTTPException(status_code=422, detail="start must be today or earlier")
+            raise HTTPException(
+                status_code=422, detail="start must be today or earlier"
+            )
         ticker = symbol.upper()
         rows = database.all_history(ticker)
-        listing = warehouse.cached("universe", "AU")[1].get(ticker) if warehouse else None
+        listing = (
+            warehouse.cached("universe", "AU")[1].get(ticker) if warehouse else None
+        )
         if not rows:
             if warehouse and listing:
                 state = warehouse.history_state(ticker, start, False)
-                return JSONResponse(status_code=202, content={"symbol": ticker, "history": state})
-            raise HTTPException(status_code=404, detail="Symbol or price history not found")
+                return JSONResponse(
+                    status_code=202, content={"symbol": ticker, "history": state}
+                )
+            raise HTTPException(
+                status_code=404, detail="Symbol or price history not found"
+            )
         metadata = database.symbol_metadata(ticker)
         listing = listing or metadata.get("listing")
         quote = rows[-1]
@@ -207,21 +251,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 expected_dividends = {
                     "source": "quova",
                     "items": [
-                        event for event in quova_events
+                        event
+                        for event in quova_events
                         if event.get("payment_date")
                         and event["payment_date"] >= today.isoformat()
                         and event["status"] in {"announced", "confirmed"}
                     ],
                 }
                 details = {
-                    (event["ex_date"], event["currency"], event["amount_per_share"]): event
-                    for event in quova_events if event["status"] != "cancelled"
+                    (
+                        event["ex_date"],
+                        event["currency"],
+                        event["amount_per_share"],
+                    ): event
+                    for event in quova_events
+                    if event["status"] != "cancelled"
                 }
                 past_dividends = [
-                    {**event, **{
-                        field: details.get((event["date"], event["currency"], event["amount_per_share"]), {}).get(field)
-                        for field in ("franked_percent", "franking_credit_per_share")
-                    }}
+                    {
+                        **event,
+                        **{
+                            field: details.get(
+                                (
+                                    event["date"],
+                                    event["currency"],
+                                    event["amount_per_share"],
+                                ),
+                                {},
+                            ).get(field)
+                            for field in (
+                                "franked_percent",
+                                "franking_credit_per_share",
+                                "drp",
+                                "tax_rate_percent",
+                                "conduit_foreign_income",
+                                "type",
+                            )
+                        },
+                    }
                     for event in past_dividends
                 ]
         result = {
@@ -230,14 +297,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "listing": listing,
             "splits": [
                 {"date": bar["trading_date"], "ratio": bar["split_ratio"]}
-                for bar in rows if bar["split_ratio"] != 1
+                for bar in rows
+                if bar["split_ratio"] != 1
             ],
             "exchange": metadata.get("exchange"),
-            "currency": (listing or {}).get("currency") or metadata.get("currency") or "AUD",
+            "currency": (listing or {}).get("currency")
+            or metadata.get("currency")
+            or "AUD",
             "active": bool(metadata["active"]) if "active" in metadata else None,
             "symbol_updated_at": metadata.get("updated_at"),
             "latest_price_ingested_at": quote["ingested_at"],
-            "latest_price_age_days": (today - date.fromisoformat(quote["trading_date"])).days,
+            "latest_price_age_days": (
+                today - date.fromisoformat(quote["trading_date"])
+            ).days,
             "data_source": source,
             "first_price_date": rows[0]["trading_date"],
             "price_count": len(rows),
@@ -249,22 +321,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             **historical_price_periods(rows),
         }
         if warehouse:
-            result["freshness"] = freshness(warehouse, ticker, include_delayed_quote, bool(settings.quova_api_key))
+            result["freshness"] = freshness(
+                warehouse, ticker, include_delayed_quote, bool(settings.quova_api_key)
+            )
             result["freshness"]["upcoming_dividends"] = result["freshness"].pop(
                 "quova", {"status": "not_configured"}
             )
             _, bulk = warehouse.cached("bulk_details", result["as_of"])
             result["market_snapshot"] = bulk.get(ticker)
+            result["analytics"] = enrichment.analytics(
+                rows, past_dividends, result["currency"], today
+            )
+            result["attribution"] = {"quova": "https://quova.io/"}
+            session = warehouse.cached("latest_session", "AU")[1].get("date")
+            result["behind_latest_session"] = (
+                result["as_of"] < session if session else None
+            )
         if include_delayed_quote:
             result["delayed_quote"] = None
             if warehouse:
-                result["delayed_quote"] = warehouse.cached("delayed_quote", ticker)[1] or None
+                result["delayed_quote"] = (
+                    warehouse.cached("delayed_quote", ticker)[1] or None
+                )
             elif source == "eodhd" and settings.eodhd_api_token:
-                provider = EodhdProvider(settings.eodhd_api_token, settings.eodhd_base_url, timeout=8)
+                provider = EodhdProvider(
+                    settings.eodhd_api_token, settings.eodhd_base_url, timeout=8
+                )
                 try:
                     result["delayed_quote"] = provider.fetch_delayed_quote(ticker)
                 except ProviderError:
-                    result["delayed_quote_error"] = "Delayed quote unavailable from EODHD"
+                    result["delayed_quote_error"] = (
+                        "Delayed quote unavailable from EODHD"
+                    )
         if start is not None:
             first_date, last_date = start.isoformat(), today.isoformat()
             items = [
@@ -285,7 +373,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 result["reference_history"] = state
             for period in result["periods"]:
                 if not period["available"]:
-                    period["status"] = "insufficient_history" if state["status"] == "complete" else state["status"]
+                    period["status"] = (
+                        "insufficient_history"
+                        if state["status"] == "complete"
+                        else state["status"]
+                    )
         return result
 
     return app

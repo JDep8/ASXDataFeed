@@ -5,6 +5,7 @@ import time
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from . import enrichment
 from .config import Settings
 from .ingestion import default_history_start
 from .models import EodBar
@@ -24,17 +25,30 @@ class MarketSync:
         self.settings = settings
         self.store = warehouse
         self.database = warehouse.database
-        self.provider = EodhdProvider(settings.eodhd_api_token, settings.eodhd_base_url, timeout=12)
+        self.provider = EodhdProvider(
+            settings.eodhd_api_token, settings.eodhd_base_url, timeout=12
+        )
+        utc_day = datetime.now(UTC).date().isoformat()
         try:
             quota = self.provider._request("user")
-        except ProviderError as exc:
-            self.store.save("provider_status", "eodhd", {"ok": False, "error": str(exc)})
-            raise
-        self.store.save("provider_status", "eodhd", {"ok": True})
-        utc_day = datetime.now(UTC).date().isoformat()
-        used = int(quota["apiRequests"]) if quota.get("apiRequestsDate") == utc_day else 0
-        daily_limit = int(quota["dailyRateLimit"])
-        self.store.reconcile("eodhd", utc_day, used)
+            used = (
+                int(quota["apiRequests"])
+                if quota.get("apiRequestsDate") == utc_day
+                else 0
+            )
+            daily_limit = int(quota["dailyRateLimit"])
+        except (ProviderError, KeyError, TypeError, ValueError) as exc:
+            # The EODHD quota check gates only EODHD jobs. Other providers can
+            # still use this worker, and a later scheduled run retries the check.
+            self.store.save(
+                "provider_status",
+                "eodhd",
+                {"ok": False, "error": f"EODHD quota check unavailable ({type(exc).__name__})"},
+            )
+            daily_limit = 0
+        else:
+            self.store.save("provider_status", "eodhd", {"ok": True})
+            self.store.reconcile("eodhd", utc_day, used)
         self.backfill_mode = False
         self.utc_day = utc_day
         self.daily_limit = daily_limit
@@ -42,7 +56,9 @@ class MarketSync:
 
     def reserve_eodhd(self, cost: int) -> None:
         if datetime.now(UTC).date().isoformat() != self.utc_day:
-            raise QuotaUnavailable("EODHD UTC quota changed; the next worker will reconcile")
+            raise QuotaUnavailable(
+                "EODHD UTC quota changed; the next worker will reconcile"
+            )
         reserve = 1000 if self.backfill_mode else 100
         self.store.reserve("eodhd", self.utc_day, cost, self.daily_limit - reserve, 300)
 
@@ -60,7 +76,9 @@ class MarketSync:
     def load_session(self, day: date, listings: dict) -> str:
         day_text = day.isoformat()
         params = {"date": day_text}
-        prices = self.provider._request("eod-bulk-last-day/AU", {**params, "filter": "extended"})
+        prices = self.provider._request(
+            "eod-bulk-last-day/AU", {**params, "filter": "extended"}
+        )
         if not isinstance(prices, list) or not prices:
             raise ProviderError("No ASX bulk prices were published")
         dates = {row["date"] for row in prices}
@@ -72,20 +90,33 @@ class MarketSync:
         market_fields = {}
         for row in prices:
             try:
-                symbol = f'{row["code"].upper()}.AU'
+                symbol = f"{row['code'].upper()}.AU"
                 bar = EodBar(
-                    symbol=symbol, date=day, open=float(row["open"]), high=float(row["high"]),
-                    low=float(row["low"]), close=float(row["close"]),
+                    symbol=symbol,
+                    date=day,
+                    open=float(row["open"]),
+                    high=float(row["high"]),
+                    low=float(row["low"]),
+                    close=float(row["close"]),
                     adjusted_close=float(row.get("adjusted_close") or row["close"]),
-                    volume=int(float(row.get("volume") or 0)), source="eodhd",
+                    volume=int(float(row.get("volume") or 0)),
+                    source="eodhd",
                 )
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
             seen[symbol] = bar
             market_fields[symbol] = {
-                field: row.get(field) for field in (
-                    "MarketCapitalization", "Beta", "ema_50d", "ema_200d", "hi_250d",
-                    "lo_250d", "avgvol_14d", "avgvol_50d", "avgvol_200d",
+                field: row.get(field)
+                for field in (
+                    "MarketCapitalization",
+                    "Beta",
+                    "ema_50d",
+                    "ema_200d",
+                    "hi_250d",
+                    "lo_250d",
+                    "avgvol_14d",
+                    "avgvol_50d",
+                    "avgvol_200d",
                 )
             }
         _, prior = self.store.cached("latest_session", "AU")
@@ -94,19 +125,29 @@ class MarketSync:
             raise ProviderError(f"ASX bulk price coverage too small: {len(seen)} bars")
         self.database.upsert_bars(
             tuple(seen.values()),
-            listings={symbol: listings[symbol] for symbol in seen if symbol in listings},
+            listings={
+                symbol: listings[symbol] for symbol in seen if symbol in listings
+            },
             overwrite=False,
         )
         self.store.save("bulk_details", day_text, market_fields)
         for action in ("dividends", "splits"):
-            events = self.provider._request("eod-bulk-last-day/AU", {**params, "type": action})
-            if not isinstance(events, list) or any(row.get("date") != day_text for row in events):
+            events = self.provider._request(
+                "eod-bulk-last-day/AU", {**params, "type": action}
+            )
+            if not isinstance(events, list) or any(
+                row.get("date") != day_text for row in events
+            ):
                 raise ProviderError(f"Wrong session in ASX bulk {action}")
             for row in events:
                 if row.get("code"):
-                    self.store.enqueue("adjustments", f'{row["code"].upper()}.AU')
+                    self.store.enqueue("adjustments", f"{row['code'].upper()}.AU")
             self.store.save(f"bulk_{action}", day_text, {"events": events})
-        result = {"date": day_text, "bars": len(seen), "invalid_rows": len(prices) - len(seen)}
+        result = {
+            "date": day_text,
+            "bars": len(seen),
+            "invalid_rows": len(prices) - len(seen),
+        }
         self.store.save("session", day_text, result)
         if day_text >= prior.get("date", ""):
             self.store.save("latest_session", "AU", result)
@@ -131,24 +172,35 @@ class MarketSync:
             if result != "complete":
                 raise ProviderError("Requested ASX session is not yet available")
             return
-        target = today if now.hour >= 20 or (now.hour == 19 and now.minute >= 30) else today - timedelta(days=1)
-        while target.weekday() >= 5:
-            target -= timedelta(days=1)
+        target = (
+            today
+            if now.hour >= 16 and now.minute >= 30 or now.hour >= 17
+            else today - timedelta(days=1)
+        )
+        target = enrichment.session_on_or_before(self.store, target)
         _, latest = self.store.cached("latest_session", "AU")
-        start = date.fromisoformat(latest["date"]) + timedelta(days=1) if latest else target
+        start = (
+            date.fromisoformat(latest["date"]) + timedelta(days=1) if latest else target
+        )
         listings = self.universe() if start <= target else None
         day = start
         attempted = 0
         while day <= target and attempted < 4:
-            if day.weekday() < 5:
+            if enrichment.session_on_or_before(self.store, day) == day:
                 checked, marker = self.store.cached("session", day.isoformat())
                 if not marker.get("bars") and time.time() - checked >= 2700:
                     attempted += 1
                     try:
                         if self.load_session(day, listings) == "previous_session":
-                            self.store.save("session", day.isoformat(), {"status": "not_published"})
+                            self.store.save(
+                                "session", day.isoformat(), {"status": "not_published"}
+                            )
                     except (ProviderError, QuotaUnavailable) as exc:
-                        self.store.save("session", day.isoformat(), {"status": "retry", "error": str(exc)})
+                        self.store.save(
+                            "session",
+                            day.isoformat(),
+                            {"status": "retry", "error": str(exc)},
+                        )
                         logger.warning("ASX session %s pending: %s", day, exc)
                         break
             day += timedelta(days=1)
@@ -163,13 +215,22 @@ class MarketSync:
         for row in unresolved:
             day = date.fromisoformat(row["symbol"])
             try:
-                if self.load_session(day, listings or self.universe()) == "previous_session":
-                    self.store.save("session", day.isoformat(), {"status": "no_session_reported"})
+                if (
+                    self.load_session(day, listings or self.universe())
+                    == "previous_session"
+                ):
+                    self.store.save(
+                        "session", day.isoformat(), {"status": "no_session_reported"}
+                    )
             except ProviderError as exc:
-                self.store.save("session", day.isoformat(), {"status": "retry", "error": str(exc)})
+                self.store.save(
+                    "session", day.isoformat(), {"status": "retry", "error": str(exc)}
+                )
                 logger.warning("ASX session %s pending: %s", day, exc)
 
-    def load_history(self, symbol: str, requested_start: date, today: date, *, repair: bool = False) -> None:
+    def load_history(
+        self, symbol: str, requested_start: date, today: date, *, repair: bool = False
+    ) -> None:
         _, prior = self.store.cached("coverage", symbol)
         first_bar = self.database.history(symbol, limit=1)
         prior_start = date.fromisoformat(prior["start"]) if prior else requested_start
@@ -179,7 +240,9 @@ class MarketSync:
         end = today
         if prior and not repair:
             prior_through = date.fromisoformat(prior["through"])
-            if requested_start < prior_start and prior_through >= today - timedelta(days=1):
+            if requested_start < prior_start and prior_through >= today - timedelta(
+                days=1
+            ):
                 end = prior_start - timedelta(days=1)
             elif requested_start >= prior_start:
                 start = prior_through + timedelta(days=1)
@@ -190,16 +253,30 @@ class MarketSync:
             raise ProviderError("EODHD did not return any stored trading history")
         if bars:
             listing = self.universe().get(symbol)
-            self.database.upsert_bars(bars, listings={symbol: listing} if listing else None)
-        through = max(today if end == today else end,
-                      date.fromisoformat(prior["through"]) if prior else end)
-        self.store.save("coverage", symbol, {"start": min(start, prior_start).isoformat(), "through": through.isoformat()})
+            self.database.upsert_bars(
+                bars, listings={symbol: listing} if listing else None
+            )
+        through = max(
+            today if end == today else end,
+            date.fromisoformat(prior["through"]) if prior else end,
+        )
+        self.store.save(
+            "coverage",
+            symbol,
+            {
+                "start": min(start, prior_start).isoformat(),
+                "through": through.isoformat(),
+            },
+        )
 
     def load_dividends(self, symbol: str, today: date) -> None:
         earliest = self.database.history(symbol, limit=1)
         if not earliest:
             raise ProviderError("Symbol needs a price snapshot first")
-        start = min(default_history_start(today, 10), date.fromisoformat(earliest[0]["trading_date"]))
+        start = min(
+            default_history_start(today, 10),
+            date.fromisoformat(earliest[0]["trading_date"]),
+        )
         events = self.provider.fetch_dividends(symbol, start, today)
         checked, old = self.store.cached("dividends", symbol)
         self.store.save("dividends", symbol, {"events": events})
@@ -209,12 +286,21 @@ class MarketSync:
     def load_quova(self, symbols: tuple[str, ...], today: date) -> None:
         if not self.settings.quova_api_key:
             raise ProviderError("Quova key is not configured")
-        self.store.reserve("quova", today.strftime("%Y-%m"), len(symbols),
-                           self.settings.quova_monthly_credits, 10)
+        self.store.reserve(
+            "quova",
+            today.strftime("%Y-%m"),
+            len(symbols),
+            self.settings.quova_monthly_credits,
+            10,
+        )
         try:
-            results = fetch_announced_dividends(self.settings.quova_api_key, symbols, today)
+            results = fetch_announced_dividends(
+                self.settings.quova_api_key, symbols, today
+            )
         except ProviderError as exc:
-            self.store.save("provider_status", "quova", {"ok": False, "error": str(exc)})
+            self.store.save(
+                "provider_status", "quova", {"ok": False, "error": str(exc)}
+            )
             raise
         self.store.save("provider_status", "quova", {"ok": True})
         for symbol, events in results.items():
@@ -224,8 +310,14 @@ class MarketSync:
 
     def run_job(self, job: dict, today: date) -> None:
         kind, symbol = job["kind"], job["symbol"]
-        if kind in {"history", "adjustments"}:
-            start = date.fromisoformat(job["start"]) if job["start"] else default_history_start(today, 10)
+        if kind.startswith("research:"):
+            enrichment.refresh(self, kind.removeprefix("research:"), symbol, today)
+        elif kind in {"history", "adjustments"}:
+            start = (
+                date.fromisoformat(job["start"])
+                if job["start"]
+                else default_history_start(today, 10)
+            )
             self.load_history(symbol, start, today, repair=kind == "adjustments")
             if kind == "adjustments" or not self.store.cached("dividends", symbol)[0]:
                 self.load_dividends(symbol, today)
@@ -235,7 +327,9 @@ class MarketSync:
             start = default_history_start(today, 10)
             events = self.provider._fetch("splits", symbol, start, today)
             checked, old = self.store.cached("splits", symbol)
-            self.store.save("splits", symbol, {"through": today.isoformat(), "events": events})
+            self.store.save(
+                "splits", symbol, {"through": today.isoformat(), "events": events}
+            )
             if (not checked and events) or (checked and old.get("events") != events):
                 self.store.enqueue("adjustments", symbol)
         elif kind == "quova":
@@ -253,11 +347,17 @@ class MarketSync:
         start = default_history_start(today, 10).isoformat()
         with self.database.connect() as conn:
             tickers = conn.execute(
-                """SELECT s.symbol FROM symbols s
+                """WITH inventory AS (
+                   SELECT symbol FROM symbols UNION
+                   SELECT j.key FROM sync_cache, json_each(payload) j WHERE kind='universe'
+                   ) SELECT s.symbol FROM inventory s
                    LEFT JOIN sync_cache c ON c.symbol=s.symbol AND c.kind='coverage'
                    LEFT JOIN symbol_demand d ON d.symbol=s.symbol
-                   WHERE c.symbol IS NULL OR json_extract(c.payload,'$.start')>?
-                   ORDER BY COALESCE(d.requests,0) DESC, s.symbol LIMIT 150""", (start,),
+                   WHERE (c.symbol IS NULL OR json_extract(c.payload,'$.start')>?)
+                   AND NOT EXISTS (SELECT 1 FROM sync_jobs q WHERE q.kind='history'
+                     AND q.symbol=s.symbol AND q.state!='done')
+                   ORDER BY COALESCE(d.requests,0) DESC, s.symbol LIMIT 150""",
+                (start,),
             ).fetchall()
         for row in tickers:
             self.store.enqueue("history", row["symbol"], start)
@@ -271,6 +371,7 @@ class MarketSync:
         except (ProviderError, QuotaUnavailable) as exc:
             logger.warning("Market refresh deferred: %s", exc)
         if self.settings.quova_api_key:
+            enrichment.section(self.store, "sessions", "AU", 7)
             checked, _ = self.store.cached("provider_status", "quova")
             if time.time() - checked > 86400:
                 self.store.enqueue("quova", "BHP.AU")
@@ -300,23 +401,37 @@ class MarketSync:
             except QuotaUnavailable as exc:
                 self.store.finish(job, str(exc), quota=True)
                 continue
-            except (ProviderError, ValueError, KeyError) as exc:
+            except (ProviderError, ValueError, KeyError, TypeError, IndexError) as exc:
                 self.store.finish(job, str(exc))
-                logger.warning("%s refresh for %s failed: %s", job["kind"], job["symbol"], exc)
+                logger.warning(
+                    "%s refresh for %s failed: %s", job["kind"], job["symbol"], exc
+                )
+            except Exception as exc:  # noqa: BLE001 - isolate each provider job
+                # A failure in one optional provider must not abort unrelated jobs.
+                # Keep unexpected exception details out of logs and dashboard output.
+                message = f"Unexpected provider failure ({type(exc).__name__})"
+                self.store.finish(job, message)
+                logger.error(
+                    "%s refresh for %s failed unexpectedly (%s)",
+                    job["kind"],
+                    job["symbol"],
+                    type(exc).__name__,
+                )
             else:
                 self.store.finish(job)
         self.store.save("worker", "local", {"ok": True})
 
 
-def freshness(warehouse: Warehouse, symbol: str, quote_requested: bool, quova_enabled: bool) -> dict:
+def freshness(
+    warehouse: Warehouse, symbol: str, quote_requested: bool, quova_enabled: bool
+) -> dict:
     now = time.time()
     result = {}
     current = sydney_now()
     expected_day = current.date()
-    if (current.hour, current.minute) < (19, 30):
+    if (current.hour, current.minute) < (16, 30):
         expected_day -= timedelta(days=1)
-    while expected_day.weekday() >= 5:
-        expected_day -= timedelta(days=1)
+    expected_day = enrichment.session_on_or_before(warehouse, expected_day)
     schedule = {"dividends": 3600, "quova": 86400, "delayed_quote": 90}
     if not quote_requested:
         del schedule["delayed_quote"]
@@ -332,19 +447,23 @@ def freshness(warehouse: Warehouse, symbol: str, quote_requested: bool, quova_en
                 row.update(status="failed", message=job["error"])
         result[kind] = row
     for key, kind, value, ttl in (
-        ("listing", "universe", "AU", 86400), ("splits", "splits", symbol, 86400),
+        ("listing", "universe", "AU", 86400),
+        ("splits", "splits", symbol, 86400),
         ("prices", "latest_session", "AU", 2 * 86400),
     ):
         checked, snapshot = warehouse.cached(kind, value)
         current_enough = checked and (
             snapshot.get("date", "") >= expected_day.isoformat()
-            if key == "prices" else now - checked <= ttl
+            if key == "prices"
+            else now - checked <= ttl
         )
         result[key] = {
             "checked_at": utc_stamp(checked),
             "status": "ready" if current_enough else "stale",
         }
         if result[key]["status"] == "stale" and key in {"listing", "prices", "splits"}:
-            job_kind = {"listing": "listing", "prices": "market", "splits": "splits"}[key]
+            job_kind = {"listing": "listing", "prices": "market", "splits": "splits"}[
+                key
+            ]
             result[key]["job_id"] = warehouse.enqueue(job_kind, value)["id"]
     return result

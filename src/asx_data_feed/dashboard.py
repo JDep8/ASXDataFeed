@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import time
 from collections import Counter
 from datetime import datetime
@@ -66,10 +67,45 @@ progress::-moz-progress-bar{background:var(--accent);border-radius:99px}
 """
 
 JOB_NAMES = {
-    "history": "Price history", "adjustments": "Adjusted prices", "dividends": "Past dividends",
-    "quova": "Upcoming dividends", "listing": "Listings", "splits": "Splits",
-    "delayed_quote": "Delayed quotes", "market": "Whole-market refresh",
+    "history": "Price history",
+    "adjustments": "Adjusted prices",
+    "dividends": "Past dividends",
+    "quova": "Upcoming dividends",
+    "listing": "Listings",
+    "splits": "Splits",
+    "delayed_quote": "Delayed quotes",
+    "market": "Whole-market refresh",
 }
+
+RESEARCH_SOURCES = (
+    (
+        "Quova",
+        (
+            "profiles",
+            "corporate-actions",
+            "metrics",
+            "sessions",
+            "earnings",
+            "annual:%",
+            "half:%",
+            "ttm:%",
+            "quarterly:%",
+        ),
+        "QUOVA_API_KEY",
+        26 * 3600,
+    ),
+    ("ABN Lookup", ("abn_lookup",), "ABN_LOOKUP_GUID", 90 * 86400),
+    ("OpenFIGI", ("figi",), None, 90 * 86400),
+    ("GLEIF", ("gleif",), None, 90 * 86400),
+    ("SEC EDGAR", ("sec",), "SEC_CONTACT_EMAIL", 30 * 86400),
+    ("ClinicalTrials.gov", ("trials",), None, 7 * 86400),
+    ("GDELT news", ("news",), None, 7 * 86400),
+    ("ABS", ("abs",), None, 7 * 86400),
+    ("RBA", ("rba",), None, 2 * 86400),
+    ("World Bank commodities", ("commodities",), None, 7 * 86400),
+    ("ATO transparency", ("ato",), None, 30 * 86400),
+    ("CER emissions", ("emissions",), None, 90 * 86400),
+)
 
 
 def _timestamp(value: float) -> str:
@@ -85,7 +121,7 @@ def _tag(label: str, tone: str) -> str:
 def _metric(label: str, value: str, detail: str) -> str:
     return (
         f'<div class="metric"><dt>{html.escape(label)}</dt>'
-        f'<dd>{html.escape(value)}</dd><small>{html.escape(detail)}</small></div>'
+        f"<dd>{html.escape(value)}</dd><small>{html.escape(detail)}</small></div>"
     )
 
 
@@ -112,6 +148,56 @@ def _provider(label: str, checked: float, data: dict, max_age: int) -> str:
     )
 
 
+def _research_health(store: Warehouse) -> str:
+    """Show source checks without making the dashboard call external providers."""
+    rows = []
+    with store.database.connect() as conn:
+        for label, kinds, required_key, max_age in RESEARCH_SOURCES:
+            if required_key and not os.getenv(required_key):
+                rows.append(_line(label, "Not configured"))
+                continue
+            clauses = []
+            params = []
+            for kind in kinds:
+                if kind.endswith(":%"):
+                    clauses.append("kind LIKE ?")
+                    params.append("research:" + kind[:-1] + "%")
+                else:
+                    clauses.append("kind=?")
+                    params.append("research:" + kind)
+            where = " OR ".join(clauses)
+            cache = conn.execute(
+                f"SELECT max(checked_at) AS checked, count(*) AS count FROM sync_cache WHERE {where}",
+                params,
+            ).fetchone()
+            failures = conn.execute(
+                f"SELECT count(*) FROM sync_jobs WHERE state='failed' AND ({where})",
+                params,
+            ).fetchone()[0]
+            checked = cache["checked"] or 0
+            if failures:
+                state = _tag(f"{failures} failed", "bad")
+            elif checked and time.time() - checked <= max_age:
+                state = _tag("Connected", "ok")
+            elif checked:
+                state = _tag("Check overdue", "warn")
+            elif cache["count"]:
+                state = _tag("Checked", "ok")
+            else:
+                state = _tag("Awaiting check", "neutral")
+            rows.append(
+                f'<div class="list-row"><h3>{html.escape(label)}</h3>{state}</div>'
+                f'<p class="detail provider-note">Last check: {html.escape(_timestamp(checked))}</p>'
+            )
+    rows.append(
+        _line("Shorted", "Not integrated · API access and caching terms need approval")
+    )
+    rows.append(
+        _line("Manual company and fund imports", "Available · awaiting uploaded data")
+    )
+    return "".join(rows)
+
+
 def _quota(label: str, used: int, limit: int, cycle: str, period: str) -> str:
     ratio = min(used, limit)
     return (
@@ -122,7 +208,9 @@ def _quota(label: str, used: int, limit: int, cycle: str, period: str) -> str:
     )
 
 
-def render_dashboard(store: Warehouse | None, database: Path, *, quova_limit: int = 2000) -> str:
+def render_dashboard(
+    store: Warehouse | None, database: Path, *, quova_limit: int = 2000
+) -> str:
     now = datetime.now(SYDNEY)
     free = disk_usage(database.resolve().parent).free / 1024**3
     sections = ""
@@ -136,14 +224,16 @@ def render_dashboard(store: Warehouse | None, database: Path, *, quova_limit: in
                 "SELECT kind,state,count(*) AS n FROM sync_jobs GROUP BY kind,state"
             ).fetchall()
             quotas = {
-                item["provider"]: item for item in conn.execute(
+                item["provider"]: item
+                for item in conn.execute(
                     """SELECT q.* FROM request_quota q WHERE q.period =
                        (SELECT max(period) FROM request_quota WHERE provider=q.provider)"""
                 )
             }
             count = conn.execute("SELECT count(*) FROM eod_prices").fetchone()[0]
             recent = [
-                json.loads(row["payload"]) for row in conn.execute(
+                json.loads(row["payload"])
+                for row in conn.execute(
                     """SELECT payload FROM sync_cache WHERE kind='session'
                        AND json_extract(payload,'$.bars') > 0 ORDER BY symbol DESC LIMIT 7"""
                 )
@@ -155,16 +245,25 @@ def render_dashboard(store: Warehouse | None, database: Path, *, quova_limit: in
             totals[job["state"]] += job["n"]
             by_kind.setdefault(job["kind"], Counter())[job["state"]] = job["n"]
         metrics = (
-            _metric("Latest ASX close", session.get("date", "Awaiting data"),
-                    f"{session.get('bars', 0):,} symbols in last full session")
-            + _metric("Stored daily bars", f"{count:,}", "Across all cached symbols and dates")
-            + _metric("Background work", str(totals["pending"] + totals["running"]), "Pending or running")
+            _metric(
+                "Latest ASX close",
+                session.get("date", "Awaiting data"),
+                f"{session.get('bars', 0):,} symbols in last full session",
+            )
+            + _metric(
+                "Stored daily bars", f"{count:,}", "Across all cached symbols and dates"
+            )
+            + _metric(
+                "Background work",
+                str(totals["pending"] + totals["running"]),
+                "Pending or running",
+            )
             + _metric("Free storage", f"{free:.1f} GiB", "On the database drive")
         )
-        provider_html = (
-            _provider("EODHD", *store.cached("provider_status", "eodhd"), 20 * 60)
-            + _provider("Quova", *store.cached("provider_status", "quova"), 26 * 3600)
-        )
+        provider_html = _provider(
+            "EODHD", *store.cached("provider_status", "eodhd"), 20 * 60
+        ) + _provider("Quova", *store.cached("provider_status", "quova"), 26 * 3600)
+        research_html = _research_health(store)
         operation_html = (
             _line("Last full market refresh", _timestamp(refreshed))
             + _line("Last worker completion", _timestamp(worker_time))
@@ -187,44 +286,49 @@ def render_dashboard(store: Warehouse | None, database: Path, *, quova_limit: in
         ):
             item = quotas.get(name)
             if item:
-                quota_html += _quota(label, item["calls"], max(1, limit), cycle, item["period"])
+                quota_html += _quota(
+                    label, item["calls"], max(1, limit), cycle, item["period"]
+                )
             else:
                 quota_html += _line(label, "Awaiting usage data")
         queue = "".join(
-            f'<div><b>{totals[state]:,}</b><small>{label}</small></div>'
+            f"<div><b>{totals[state]:,}</b><small>{label}</small></div>"
             for state, label in zip(states, ("Pending", "Running", "Failed", "Done"))
         )
         rows = "".join(
-            f'<tr><td>{html.escape(JOB_NAMES.get(kind, kind))}</td>'
-            + "".join(f'<td class="number">{values[state]:,}</td>' for state in states) + "</tr>"
+            f"<tr><td>{html.escape(JOB_NAMES.get(kind, kind))}</td>"
+            + "".join(f'<td class="number">{values[state]:,}</td>' for state in states)
+            + "</tr>"
             for kind, values in sorted(by_kind.items())
         )
         job_table = (
             '<table class="queue-table"><thead><tr><th scope="col">Job</th>'
             '<th scope="col">Pending</th><th scope="col">Running</th>'
             '<th scope="col">Failed</th><th scope="col">Done</th></tr></thead>'
-            f'<tbody>{rows}</tbody></table>'
-            if rows else '<p class="detail">No jobs recorded yet.</p>'
+            f"<tbody>{rows}</tbody></table>"
+            if rows
+            else '<p class="detail">No jobs recorded yet.</p>'
         )
         sections = (
             '<div class="layout"><div class="stack">'
             f'<section class="panel"><h2>Provider health</h2>{provider_html}{operation_html}</section>'
+            f'<section class="panel"><h2>Research sources</h2><p class="detail provider-note">Latest stored source check; a failed source is isolated from other API sections.</p>{research_html}</section>'
             '<section class="panel"><h2>Recent ASX sessions</h2>'
             '<p class="detail">Daily bars saved in each full market refresh</p>'
             f'<div class="chart">{"".join(chart) or "Awaiting first session"}</div></section>'
             '</div><div class="stack">'
             f'<section class="panel"><h2>API credits</h2>{quota_html}</section>'
             f'<section class="panel"><h2>Background queue</h2><div class="queue">{queue}</div>{job_table}</section>'
-            '</div></div>'
+            "</div></div>"
         )
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f'<title>DailyBars Dashboard</title><style>{STYLE}</style></head><body><main>'
+        f"<title>DailyBars Dashboard</title><style>{STYLE}</style></head><body><main>"
         '<header><div><h1>DailyBars</h1><p class="subtitle">ASX data operations</p></div>'
         f'<div class="controls">{_tag("API online", "ok")}'
         '<form method="get"><button>Refresh dashboard</button></form></div></header>'
         f'<dl class="overview">{metrics}</dl>{sections}'
-        f'<footer>HOMESERVER · Sydney time · Viewed {_timestamp(now.timestamp())}</footer>'
-        '</main></body></html>'
+        f"<footer>HOMESERVER · Sydney time · Viewed {_timestamp(now.timestamp())}</footer>"
+        "</main></body></html>"
     )

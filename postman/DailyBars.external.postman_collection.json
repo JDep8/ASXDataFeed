@@ -294,6 +294,64 @@
           }
         }
       ]
+    },
+    {
+      "name": "Company financials",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/financials/{{symbol}}?period=annual"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Financials contract', () => { const b = pm.response.json(); pm.expect(b.symbol).to.eql(pm.environment.get('symbol')); pm.expect(b.statements).to.be.an('object'); pm.expect(b.period).to.eql('annual'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Research and enrichment",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "CF-Access-Client-Id",
+            "value": "{{cfAccessClientId}}"
+          },
+          {
+            "key": "CF-Access-Client-Secret",
+            "value": "{{cfAccessClientSecret}}"
+          }
+        ],
+        "url": "{{baseUrl}}/v1/research/{{symbol}}?compare={{secondSymbol}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Research contract', () => { const b = pm.response.json(); pm.expect(b.symbol).to.eql(pm.environment.get('symbol')); pm.expect(b.profiles).to.be.an('object'); pm.expect(b.metrics).to.be.an('object'); pm.expect(b['corporate-actions']).to.be.an('object'); });"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

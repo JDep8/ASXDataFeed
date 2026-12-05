@@ -42,3 +42,37 @@ Each period exposes `years`, `target_date` and `available`. When available, `sta
 - History: `start`, `end`, `count` and `items` describe the returned range. `status`, `checked_from` and `checked_through` describe coverage. An outstanding request can include `job_id`, `retry_after_seconds` and `message`.
 - Freshness: sections can include `prices`, `listing`, `splits`, `dividends`, `upcoming_dividends` and `delayed_quote`. Each section can expose `checked_at`, `status`, `job_id` and `message`.
 - Refresh status: `managed_ingestion` indicates whether managed updates are active. `latest_market_session` can contain `date`, `bars` and `invalid_rows`. `jobs` groups records by `kind`, `state` and `count`. `quota` reports tracked usage as `provider`, `period` and `calls`. A quota count can represent weighted credits.
+
+## Company financials (`/v1/financials/{symbol}`)
+
+| Field | Meaning |
+| --- | --- |
+| `symbol`, `period` | Requested exchange-qualified symbol and statement view (`annual`, `half`, `ttm`, `quarterly`). |
+| `profile` | Independently cached company profile, with source and status metadata. |
+| `statements.income`, `statements.balance`, `statements.cash_flow` | Independently cached statement sections. Each can be `ready`, `pending`, `stale`, `failed`, `not_configured` or `unavailable`. |
+| `statements.*.data.periods[]` | Provider records with `fiscalYear`, `fiscalPeriod`, `periodEnd`, `currency` and `values[]`. Each value has a provider-normalized `lineItem` and numeric `value`. EPS is included when the provider reports the relevant line item. |
+| `ratios` | Derived values when the necessary statement periods, units and prices align. Missing or unsafe comparisons remain null. |
+
+## Research enrichment (`/v1/research/{symbol}`)
+
+Each section is independent. Its `status` describes availability; populated
+sections may also provide `data`, `source`, `checked_at`, `job_id` and
+`retry_after_seconds`. `awaiting_import` means a source-linked import has not
+been supplied. `missing_mapping_or_configuration` means the symbol does not
+have the identifier/configuration required to look up that source. `shorted`
+currently reports `not_integrated`; DailyBars does not copy or cache Shorted
+responses. Macro sections (`abs`, `rba`, `commodities`) are shared observations,
+not company-specific figures. ATO and emissions matches are unverified
+candidates. Clinical trial sponsor-name matches also need issuer-level review.
+
+Research section names and purpose:
+
+| Section | Contents |
+| --- | --- |
+| `profiles`, `metrics`, `corporate-actions` | Company description, identifiers, reported metrics and corporate events from the entitled company-data provider. |
+| `sessions`, `earnings_calendar` | Exchange session calendar and any supported earnings-calendar result. |
+| `figi`, `gleif`, `sec` | FIGI mapping, LEI entity record and SEC submissions/XBRL facts when the listing maps to those identifiers. |
+| `news`, `trials` | News metadata and health-sector clinical study matches; coverage and name matches are not guaranteed. |
+| `abn`, `abn_lookup`, `asic`, `nport`, `asx_fund`, `issuer_metrics`, `holdings` | Evidence-backed locally imported issuer/fund records and, when configured, ABN Lookup enrichment. Imports carry their original source and as-of date. |
+| `ato`, `emissions` | Australian public corporate-transparency and emissions records; name matches are not identity verified. |
+| `abs`, `rba`, `commodities` | Shared macroeconomic and commodity observations. |

@@ -2,7 +2,7 @@
 
 ## External HTTPS
 
-Import [external collection](DailyBars.external.postman_collection.json) and [external environment](DailyBars.external.postman_environment.json). Select **DailyBars External**. The HTTPS base URL is prefilled. Fill cfAccessClientId and cfAccessClientSecret in the environment's local values. The collection sends only those two credentials. Start with **Symbol snapshot** and then run the suite.
+Import [external collection](DailyBars.external.postman_collection.json) and [external environment](DailyBars.external.postman_environment.json). Select **DailyBars External**. The HTTPS base URL is prefilled. Fill cfAccessClientId and cfAccessClientSecret in the environment's local values. The collection sends only those two credentials. It includes **Symbol snapshot**, **Company financials**, and **Research and enrichment** examples, plus operational and bounded-history requests. A `200` can contain pending or unavailable research sections; inspect each section's status.
 
 ## Local live API
 

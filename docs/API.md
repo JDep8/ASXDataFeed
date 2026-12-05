@@ -21,9 +21,21 @@ All are GET. Use exchange-qualified symbols such as BHP.AU, CBA.AU and CSL.AU. D
 | `/health` | Liveness and version. Use the same credentials as the other endpoints. |
 | `/v1/symbols` | Instrument inventory in items. Fields include symbol, name, exchange, currency, active, first_date, last_date and price_count. |
 | `/v1/returns/{symbol}` | Primary app endpoint. Returns the latest close, reference prices, dividends, listing and freshness. Optional start includes stored trading days through today. Optional include_delayed_quote=true requests a separate delayed observation. |
+| `/v1/financials/{symbol}?period=annual` | Normalized company profile and annual, half-year, TTM or quarterly income, balance-sheet and cash-flow statements, plus derived ratios. Statement periods are cached and refreshed in the background. |
+| `/v1/research/{symbol}` | Cached enrichment sections for profile, corporate actions, market metrics, identifiers, filings, news, research calendars, public datasets and manually imported issuer/fund data. Optional `compare` adds ETF holding overlap when holdings are imported for both symbols. |
 | `/v1/prices/{symbol}/latest` | Latest stored daily bar. |
 | `/v1/prices/{symbol}/history` | Optional inclusive start/end. Limit defaults to 1000, maximum 5000. Returns symbol and items, oldest first. Does not queue backfill. For longer spans, use date windows. |
 | `/v1/refresh-status` | Managed-ingestion flag, latest market session, grouped job counts and recent quota records. |
+
+For a symbol integration, call **Symbol snapshot**, then **Company financials** and **Research and enrichment** when those fields are needed. Each response reports section-level availability and freshness. A request can queue stale provider data; use its cached values while a section is `pending` or `stale`, and poll later. Unknown mappings and unsupported provider products remain explicitly marked rather than inferred.
+
+### Financial statement fields
+
+The financial response contains `symbol`, `profile`, `period`, `statements` (`income`, `balance`, `cash_flow`) and `ratios`. Each statement has its own `status`, `source`, `checked_at`, and optional `data.periods`. A period contains the provider's `fiscalYear`, `fiscalPeriod`, `periodEnd`, `currency` and `values` array of `{lineItem, value}` records. Period selection accepts `annual`, `half`, `ttm` or `quarterly`. Provider coverage varies by instrument and reporting period. The derived ratios include net debt, debt/equity, cash conversion, dividend payout, interest coverage, margins, year-over-year growth, book value per share and (when dates, currency and share basis align) valuation ratios such as P/E, price/book and free-cash-flow yield. Null means unavailable or not safely comparable.
+
+### Research fields
+
+Each research section carries `status`; populated results can include `data`, `source`, `checked_at`, and refresh metadata. Sections include `profiles`, `corporate-actions`, `metrics`, `sessions`, `earnings_calendar`, `figi`, `gleif`, `sec`, `news`, `trials`, `abn`, `abn_lookup`, `asic`, `nport`, `asx_fund`, `emissions`, `ato`, `abs`, `rba`, `commodities`, `issuer_metrics`, and `holdings`. `shorted` explicitly reports `not_integrated`. Sections report `not_configured`, `missing_mapping_or_configuration`, `awaiting_import`, `unavailable`, `pending`, `stale`, `failed` or `ready` where applicable. ABN Lookup requires a registered local GUID. Manual imports retain their source and as-of date. ATO and emissions name matches are candidates only and are not identity-verified.
 
 ## Snapshot payload
 
