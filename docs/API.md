@@ -1,101 +1,200 @@
-# DailyBars API v1
+# DailyBars HTTP API v1
 
-## Authentication
+This document defines the externally supported HTTP contract: authentication,
+routes, parameters, response behavior, and data interpretation. All routes are
+read-only `GET` requests. Request processing may record demand or queue
+background refresh work; it does not wait for that work to finish.
 
-Use https://api.dailybars.com.au from your application backend. Send CF-Access-Client-Id and CF-Access-Client-Secret on every request. Store both as backend secrets.
+## API address and authentication
 
-```powershell
-$headers = @{
-  'CF-Access-Client-Id' = $env:DAILYBARS_CF_CLIENT_ID
-  'CF-Access-Client-Secret' = $env:DAILYBARS_CF_CLIENT_SECRET
-}
-Invoke-RestMethod 'https://api.dailybars.com.au/v1/returns/BHP.AU?start=2026-11-01' -Headers $headers
+Base URL: `https://api.dailybars.com.au`
+
+For every external request, send these two headers:
+
+| Header | Value |
+| --- | --- |
+| `CF-Access-Client-Id` | The Cloudflare Access service-client ID. |
+| `CF-Access-Client-Secret` | The matching Cloudflare Access service-client secret. |
+
+These are the only client credentials in the external Postman environment. Do
+not add a bearer token or any service-internal integration key. Those
+credentials are managed by the service and are not part of the caller contract.
+Keep both Cloudflare values in Postman's local secret values or your
+application's backend secret store; never put them in source control or a
+shared collection export.
+
+```http
+GET https://api.dailybars.com.au/v1/returns/BHP.AU
+CF-Access-Client-Id: {{cfAccessClientId}}
+CF-Access-Client-Secret: {{cfAccessClientSecret}}
+Accept: application/json
 ```
+
+The public HTTPS gateway validates these headers before forwarding a request.
+An unauthenticated request can receive a gateway `403` or an HTML sign-in/deny
+page, rather than a JSON API error. A gateway-approved request receives JSON
+from the API. Do not treat a gateway error page as an API response body.
+
+## Request conventions
+
+- Methods: `GET` only.
+- Successful API responses use JSON (`Content-Type: application/json`).
+- Symbols use exchange-qualified codes such as `BHP.AU`; matching is
+  case-insensitive and responses use uppercase codes.
+- Dates use the inclusive `YYYY-MM-DD` format.
+- Timestamps are ISO-8601 UTC strings unless a field is explicitly described
+  as Unix seconds.
+- Monetary prices and per-unit amounts are JSON numbers in the response's
+  stated currency. They are not pre-multiplied by a caller's holdings.
+- A JSON `null` means the value is unavailable or not safely calculable. An
+  empty array means a request returned no items. An omitted field is not
+  promised by that response variant.
+- Snapshot, financial, and research routes return cached data promptly. A
+  section may be `pending`, `stale`, `partial`, or `failed` while background
+  work continues; inspect its status and timestamps before assuming coverage is
+  complete.
 
 ## Routes
 
-All are GET. Use exchange-qualified symbols such as BHP.AU, CBA.AU and CSL.AU. Dates use YYYY-MM-DD and stored ingestion timestamps are UTC.
+| Route | Purpose | Authentication |
+| --- | --- | --- |
+| `GET /health` | Liveness and API version. | The public HTTPS gateway still requires the two Cloudflare headers. |
+| `GET /openapi.json` | Machine-readable OpenAPI description of the business routes. | Required at the public HTTPS gateway. |
+| `GET /docs` | Interactive Swagger UI for the OpenAPI description. | Required at the public HTTPS gateway. |
+| `GET /redoc` | ReDoc view of the OpenAPI description. | Required at the public HTTPS gateway. |
+| `GET /v1/symbols` | Current instrument inventory and stored price coverage. | Required. |
+| `GET /v1/returns/{symbol}` | One-symbol snapshot: latest close, 3/5/10-year references, distributions, optional daily history, and managed freshness. | Required. |
+| `GET /v1/financials/{symbol}` | Cached company profile, financial statements, EPS line items, and safely derived ratios. | Required. |
+| `GET /v1/research/{symbol}` | Independent supplemental data sections and optional imported-holdings comparison. | Required. |
+| `GET /v1/prices/{symbol}/latest` | Latest stored daily bar. | Required. |
+| `GET /v1/prices/{symbol}/history` | Bounded daily-bar range. | Required. |
+| `GET /v1/refresh-status` | Managed-ingestion state, coverage, background jobs, and tracked usage buckets. | Required. |
 
-| Route | Contract |
+### Symbol snapshot
+
+`GET /v1/returns/{symbol}` accepts:
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `start` | Date, optional | Include daily bars from this date through the latest stored date. The date is inclusive. The route has no row-count limit. A request can queue any missing history. |
+| `include_delayed_quote` | Boolean, optional, default `false` | Include `delayed_quote` when requested. Its value can be `null` while a background refresh is pending or unavailable. |
+
+The response includes `symbol`, identity and listing fields, `as_of`,
+`latest_close`, `latest_quote`, `periods`, `dividends`, freshness, and managed
+coverage. Managed deployments can also include `market_snapshot`, `analytics`,
+`attribution`, `behind_latest_session`, and `reference_history`. Supplying
+`start` adds a `history` object. See the [field reference](API-FIELDS.md) for
+every response field and nested object.
+
+For an unknown symbol with no stored data, the API returns `404`. If the symbol
+is known but its first bars are not stored yet, it returns `202` with a
+`history` status and retry information. A `200` snapshot can still report
+partial or pending history.
+
+### Financial statements
+
+`GET /v1/financials/{symbol}` accepts:
+
+| Parameter | Type | Allowed values | Default |
+| --- | --- | --- | --- |
+| `period` | String | `annual`, `half`, `ttm`, `quarterly` | `annual` |
+
+Income, balance-sheet, and cash-flow sections have separate status and
+freshness. EPS appears as a statement line item when it is present in the
+reported period. Ratios are returned only when the required periods, units, and
+price basis can be aligned. ETFs and funds can return `status: "fund"` with an
+empty `statements` object.
+
+### Research and comparison
+
+`GET /v1/research/{symbol}` accepts:
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `compare` | Symbol, optional | Add a holdings-overlap summary when dated imported holdings exist for both symbols. |
+
+The response contains independent sections. A `200` means the research
+response was assembled; it does not mean every section has data. Read the
+`status` for each section. Sections with no matching identifier or optional
+configuration remain marked as unavailable, unmapped, or not configured.
+
+### Daily bars
+
+`GET /v1/prices/{symbol}/latest` returns one bar object.
+
+`GET /v1/prices/{symbol}/history` accepts:
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `start` | Date, optional | Inclusive first date. |
+| `end` | Date, optional | Inclusive last date. |
+| `limit` | Integer | Maximum items, default `1000`, allowed range `1`–`5000`. |
+
+Items are ordered oldest first. This bounded route does not queue missing
+history. Use `/v1/returns/{symbol}?start=...` when managed history backfill is
+needed.
+
+### Refresh status
+
+`GET /v1/refresh-status` returns `managed_ingestion`. When managed ingestion is
+enabled, it also includes `latest_market_session`, `coverage`, `jobs`, and
+`quota`. An unmanaged installation returns `{"managed_ingestion": false}`.
+
+## HTTP status and retry behavior
+
+| Status | Meaning and action |
 | --- | --- |
-| `/health` | Liveness and version. Use the same credentials as the other endpoints. |
-| `/v1/symbols` | Instrument inventory in items. Fields include symbol, name, exchange, currency, active, first_date, last_date and price_count. |
-| `/v1/returns/{symbol}` | Primary app endpoint. Returns the latest close, reference prices, dividends, listing and freshness. Optional start includes stored trading days through today. Optional include_delayed_quote=true requests a separate delayed observation. |
-| `/v1/financials/{symbol}?period=annual` | Normalized company profile and annual, half-year, TTM or quarterly income, balance-sheet and cash-flow statements, plus derived ratios. Statement periods are cached and refreshed in the background. |
-| `/v1/research/{symbol}` | Cached enrichment sections for profile, corporate actions, market metrics, identifiers, filings, news, research calendars, public datasets and manually imported issuer/fund data. Optional `compare` adds ETF holding overlap when holdings are imported for both symbols. |
-| `/v1/prices/{symbol}/latest` | Latest stored daily bar. |
-| `/v1/prices/{symbol}/history` | Optional inclusive start/end. Limit defaults to 1000, maximum 5000. Returns symbol and items, oldest first. Does not queue backfill. For longer spans, use date windows. |
-| `/v1/refresh-status` | Managed-ingestion flag, latest market session, grouped job counts and recent quota records. |
+| `200` | Response assembled. Check section-level status and history coverage. |
+| `202` | Known symbol has no stored bars yet; retain the request and retry after the supplied delay. |
+| `401` | API authentication failed. Check the two external Cloudflare credential values and whether they belong to the configured service client. |
+| `403` | Gateway policy denied the request. The response may be HTML. |
+| `404` | Unknown symbol, or no stored bar exists in the requested range. |
+| `422` | Invalid symbol parameter, date order, period, or limit. Read the JSON `detail`. |
+| `5xx` | Temporary service failure. Retry with bounded exponential backoff and jitter. |
 
-For a symbol integration, call **Symbol snapshot**, then **Company financials** and **Research and enrichment** when those fields are needed. Each response reports section-level availability and freshness. A request can queue stale data; use its cached values while a section is `pending` or `stale`, and poll later. Unknown mappings and unavailable sections remain explicitly marked rather than inferred.
+When the API returns JSON errors, the standard body is `{"detail": ...}`.
+FastAPI validation errors can provide an array of details. A gateway response
+may use a different body format.
 
-### Financial statement fields
+For `202`, use `retry_after_seconds` when supplied, then increase the delay
+gradually and cap retries. A new history request is queued and processed in the
+background. The worker checks its queue every five minutes; actual completion
+time depends on queue depth and available service capacity. No completion SLA
+is currently measured.
 
-The financial response contains `symbol`, `profile`, `period`, `statements` (`income`, `balance`, `cash_flow`) and `ratios`. Each statement has its own `status`, optional `source` label, `checked_at`, and optional `data.periods`. A period contains `fiscalYear`, `fiscalPeriod`, `periodEnd`, `currency` and a `values` array of `{lineItem, value}` records. Period selection accepts `annual`, `half`, `ttm` or `quarterly`. Coverage varies by instrument and reporting period. The derived ratios include net debt, debt/equity, cash conversion, dividend payout, interest coverage, margins, year-over-year growth, book value per share and (when dates, currency and share basis align) valuation ratios such as P/E, price/book and free-cash-flow yield. Null means unavailable or not safely comparable.
+## Coverage and operational characteristics
 
-### Research fields
-
-Each research section carries `status`; populated results can include `data`, an optional `source` label, `checked_at`, and refresh metadata. Sections include `profiles`, `corporate-actions`, `metrics`, `sessions`, `earnings_calendar`, `figi`, `gleif`, `sec`, `news`, `trials`, `asic`, `nport`, `asx_fund`, `emissions`, `ato`, `abs`, `rba`, `commodities`, `issuer_metrics`, and `holdings`. `shorted` explicitly reports `not_integrated`. Sections report `not_configured`, `missing_mapping_or_configuration`, `awaiting_import`, `unavailable`, `pending`, `stale`, `failed` or `ready` where applicable. Imported records retain their `as_of` date. Some public-record and name-based matches are candidates only and are not identity-verified.
-
-## Coverage and operational answers
-
-### 2. Instrument coverage
-
-The configured inventory is the Australian `.AU` listing universe. On 6 December 2026 it contained 2,421 listings: 1,878 common stocks, 486 ETFs, 18 funds, 37 notes and 2 preferred stocks. The price database contained 1,960 symbols at that check. LICs do not have a separate classification here; an LIC may appear under common stock. Other countries and exchanges are not included in the scheduled ingestion.
-
-The scheduled listing inventory contains current listings. Historical prices already stored for a symbol remain queryable if that symbol later leaves the inventory, but DailyBars does not build a complete delisted-symbol catalogue or guarantee that an unobserved delisted symbol can be requested. Renames, mergers and ticker changes are not reconciled into a common security history. A new code is a separate symbol unless the caller or a future mapping feed explicitly connects it.
-
-### 3. Franking completeness
-
-Missing franking data remains `null`; it is never treated as zero or as fully franked. In the local sample checked on 6 December 2026, 67 stored historical dividend events had neither `franked_percent` nor `franking_credit_per_share` in their base records. Eight separately enriched events had `franked_percent` on all eight, while four of those eight lacked `franking_credit_per_share`. Only one of the 67 historical events had a matching enrichment record. This is a small, uneven sample across a few symbols, not an ASX-wide missing-rate estimate. The API cannot currently promise how often franking values will be available for a particular symbol.
-
-### 4. Limits and quotas
-
-| Limit | Current setting |
-| --- | --- |
-| DailyBars caller requests | No application-level per-client rate limit is currently configured. Authentication and any gateway policy still apply. |
-| Daily market-data account | The account dashboard showed 100,000 weighted calls per day; the worker reads the account's current limit at startup. The allowance resets at 00:00 GMT. A whole-market daily bulk request costs 100 calls. |
-| Worker reserve | The worker preserves 100 calls during ordinary operation and 1,000 calls during the backfill window. It also caps tracked market-data requests at 300 per minute. |
-| Supplemental data budget | Configured at 2,000 credits per month, with a 10-request-per-minute worker cap. The scheduler reserves one quarter of that monthly budget for dividend updates. |
-
-The Dashboard and `/v1/refresh-status` expose tracked usage and queue state. External quotas can change with account plans; the live account limit is read when the worker starts. Shared public datasets can also apply their own limits.
-
-### 5. First history backfill for a new symbol
-
-The worker checks its queue every five minutes. With an empty queue, a new request should be picked up on the next worker cycle, usually within five minutes. The first history job requests the ten-year daily series in one history request; missing past distributions can require a separate request. The project does not yet record a reliable per-symbol completion-time history, so there is no measured completion SLA. Queue depth, response time and quota deferrals can make completion take longer. Until the first bars exist, the API returns `202`; when bars exist but requested history is incomplete, it returns the available data with a partial or pending history status. Poll using `retry_after_seconds` and bounded backoff. Other enrichment sections are queued independently and do not delay the price-history response.
-
-## Snapshot payload
-
-| Field | Meaning |
-| --- | --- |
-| symbol, symbol_name, listing, exchange, currency, active | Identity. Listing can include country, instrument type, venue and ISIN. |
-| as_of, latest_close, latest_quote | Actual latest trading date, raw close and OHLCV bar. A bar includes adjusted_close, dividend, split_ratio, source and ingested_at. |
-| symbol_updated_at, latest_price_ingested_at, latest_price_age_days | Symbol metadata update time, bar ingestion time and calendar age of the bar. Use as_of for the market date. |
-| first_price_date, price_count, data_source | Stored coverage and a technical data-series label. |
-| periods | 3-, 5-, and 10-year records. Each includes years, target_date and available. Available records have start_date, end_date, start_close, end_close, split_adjusted_start_close, start_adjusted_close and end_adjusted_close. The start is the first stored session from the anniversary through ten days after it. No CAGR is calculated. |
-| splits | Observed split dates and ratios. |
-| dividends.past | Cash events with date, amount_per_share, payment date and currency when supplied, and matched franking fields where available. Use these dated events as the canonical distribution list. |
-| dividends.expected | Null until forward data is available, otherwise source and items. Live items represent announced or confirmed events payable today or later. An empty array means no qualifying events were returned. |
-| freshness | Per-section checked_at, status, and optional job_id/message. Statuses include ready, stale, pending, failed and not_configured. Stale cached data can still be present. |
-| market_snapshot | Nullable bulk fields for the latest bar date. Fields include MarketCapitalization, Beta, ema_50d, ema_200d, hi_250d, lo_250d and avgvol_14d/50d/200d. |
-| history | With start, includes start, end, count, items and managed coverage state. Trading bars are oldest first. There is no row limit on this route. |
-| reference_history | Managed coverage state when start is omitted. |
-| delayed_quote | Present with the delayed option. Can be null while a managed worker fetches it. |
-
-Dividend cash equals units held multiplied by amount_per_share, in the event currency. Use payment_date for cash forecasts and ex_date for eligibility logic. Keep franked_percent and franking_credit_per_share separate from cash and handle missing values.
-
-## Status handling
-
-- 200 means a snapshot is usable. Check history status and individual freshness fields before presenting missing data as complete.
-- 202 means the symbol is known with no stored bars yet. Keep the original request parameters and poll again using retry_after_seconds, currently 60 when supplied. Use bounded backoff.
-- 401 means the origin rejected authentication. 403 or an Access login response usually indicates a credential or policy issue at the edge. Check status and Content-Type before JSON parsing.
-- 404 means unknown symbol or no stored bars in the requested range.
-- 422 means invalid parameters. Retry network or 5xx failures with bounded backoff and jitter.
-
-Coverage states are complete, partial, pending and failed. A completed refresh can still leave a newer listing without sufficient history for a reference period. Display available data while missing history is pending.
+- The configured symbol inventory is the Australian `.AU` universe, including
+  stocks, ETFs and other listed instruments. The inventory does not provide a
+  separate LIC classification. Other countries and exchanges are not included
+  in scheduled ingestion.
+- The inventory is current-listing oriented. Historical rows already stored
+  remain queryable, but a complete delisted-instrument catalogue is not
+  maintained. Renames, mergers and ticker changes are not automatically
+  reconciled into one security history.
+- Franking fields are nullable. In the local sample checked 6 December 2026,
+  67 historical events had neither `franked_percent` nor
+  `franking_credit_per_share`; eight separately enriched events had a
+  percentage, and four of those eight lacked a per-share credit. This small
+  sample does not establish an all-market missing rate.
+- The API has no configured per-client rate limit. The gateway can impose its
+  own policy. Background refresh quotas are tracked separately and do not
+  represent a caller request limit.
+- At the last account check, background ingestion was configured for 100,000
+  weighted calls per day, resetting at 00:00 GMT. The worker reserves capacity
+  for scheduled refresh and backfill. A supplemental monthly budget is
+  configured at 2,000 credits with a 10-request-per-minute worker cap. Current
+  account entitlements can change; `/v1/refresh-status` and the dashboard show
+  tracked usage.
+- A new symbol is normally picked up by the worker within five minutes. The
+  initial price-history job requests ten years of daily data. Missing
+  distributions can be queued separately. Completion time varies; there is no
+  measured completion-time SLA.
 
 ## Postman
 
-Import the DailyBars External collection and environment. Select the environment and fill cfAccessClientId and cfAccessClientSecret. The HTTPS base URL is prefilled. Start with Symbol snapshot for BHP.AU.
-
-See the [field reference](API-FIELDS.md) for field meanings, units and availability.
+Import the external collection and environment from the accompanying pack.
+Select **DailyBars External**, enter only the Cloudflare Access client ID and
+secret in local secret values, and run **Health** followed by **Symbol
+snapshot**. The environment has the HTTPS base URL and example symbols
+pre-filled; its exported credential values are blank.
