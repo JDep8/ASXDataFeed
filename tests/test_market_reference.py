@@ -95,3 +95,26 @@ def test_lic_notice_survives_report_refresh(tmp_path):
     )
     types = {r["symbol"]: r["instrument_type"] for r in database.list_symbols()}
     assert types == {"AFI.AU": "LIC", "MXT.AU": "LIT"}
+
+
+def test_archive_keeps_valid_bars_and_reports_rejected_dates(monkeypatch):
+    from asx_data_feed.providers.eodhd import EodhdProvider
+
+    provider = EodhdProvider("test-only")
+    prices = [
+        {"date": "2020-01-02", "open": 0, "high": 5, "low": 0, "close": 5},
+        {"date": "2020-01-03", "open": 5, "high": 6, "low": 5, "close": 6},
+    ]
+    monkeypatch.setattr(
+        provider,
+        "_fetch",
+        lambda endpoint, *_: (
+            prices if endpoint == "eod" else [{"date": "2020-01-03", "split": "0/1"}]
+        ),
+    )
+    rejected = []
+    rows = provider.fetch_eod(
+        "OLD.AU", date(2020, 1, 1), date(2020, 1, 4), rejected_dates=rejected
+    )
+    assert [b.date for b in rows] == [date(2020, 1, 3)]
+    assert rejected == ["split:2020-01-03", "2020-01-02"]

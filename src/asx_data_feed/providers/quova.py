@@ -28,7 +28,7 @@ def fetch_announced_dividends(
         headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
     )
     try:
-        with urlopen(request, timeout=15) as response:
+        with urlopen(request, timeout=45 if start else 15) as response:
             payload = json.load(response)
     except HTTPError as exc:
         raise ProviderError(f"Quova returned HTTP {exc.code}") from None

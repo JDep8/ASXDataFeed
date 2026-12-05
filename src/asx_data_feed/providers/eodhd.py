@@ -141,7 +141,13 @@ class EodhdProvider(MarketDataProvider):
         return sorted(events, key=lambda row: row["date"])
 
     def fetch_eod(
-        self, symbol: str, start: date, end: date, *, benchmark: bool = False
+        self,
+        symbol: str,
+        start: date,
+        end: date,
+        *,
+        benchmark: bool = False,
+        rejected_dates: list[str] | None = None,
     ) -> list[EodBar]:
         payload = self._fetch("eod", symbol, start, end)
         split_payload = [] if benchmark else self._fetch("splits", symbol, start, end)
@@ -154,7 +160,11 @@ class EodhdProvider(MarketDataProvider):
                     raise ValueError("split ratio must be positive")
                 splits[item["date"]] = ratio
             except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
-                raise ProviderError(f"Invalid EODHD split row for {symbol}") from exc
+                if rejected_dates is None:
+                    raise ProviderError(
+                        f"Invalid EODHD split row for {symbol}"
+                    ) from exc
+                rejected_dates.append(f"split:{item.get('date') or 'unknown'}")
         bars: list[EodBar] = []
         for item in payload:
             try:
@@ -175,8 +185,12 @@ class EodhdProvider(MarketDataProvider):
                         source="eodhd",
                     )
                 )
-            except (KeyError, TypeError, ValueError) as exc:
-                raise ProviderError(f"Invalid EODHD price row for {symbol}") from exc
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                if rejected_dates is None:
+                    raise ProviderError(
+                        f"Invalid EODHD price row for {symbol}"
+                    ) from exc
+                rejected_dates.append(str(item.get("date") or "unknown"))
         return bars
 
 

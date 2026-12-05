@@ -289,7 +289,10 @@ class MarketSync:
                 start = prior_through + timedelta(days=1)
                 if start > today:
                     return
-        bars = self.provider.fetch_eod(symbol, start, end)
+        rejected_dates: list[str] = []
+        bars = self.provider.fetch_eod(
+            symbol, start, end, rejected_dates=rejected_dates
+        )
         if not bars and not self.database.latest_bar(symbol):
             raise ProviderError("EODHD did not return any stored trading history")
         if bars:
@@ -307,6 +310,9 @@ class MarketSync:
             {
                 "start": min(start, prior_start).isoformat(),
                 "through": through.isoformat(),
+                "rejected_dates": sorted(
+                    set(prior.get("rejected_dates", ())) | set(rejected_dates)
+                ),
             },
         )
 
@@ -502,13 +508,22 @@ class MarketSync:
             end = date.fromisoformat(job["start"])
             if symbol in self.universe():
                 return
-            bars = self.provider.fetch_eod(symbol, date(1900, 1, 1), end)
+            rejected_dates: list[str] = []
+            bars = self.provider.fetch_eod(
+                symbol, date(1900, 1, 1), end, rejected_dates=rejected_dates
+            )
             if bars:
                 self.database.upsert_bars(bars)
                 self.database.retire_listings(self.universe(), today)
                 self.load_dividends(symbol, today)
             self.store.save(
-                kind, symbol, {"rows": len(bars), "through": end.isoformat()}
+                kind,
+                symbol,
+                {
+                    "rows": len(bars),
+                    "through": end.isoformat(),
+                    "rejected_dates": rejected_dates,
+                },
             )
         elif kind == "delisted_inventory":
             rows = self.provider._request("exchange-symbol-list/AU", {"delisted": 1})
@@ -523,7 +538,10 @@ class MarketSync:
         elif kind == "archived_history":
             if symbol in self.universe():
                 return
-            bars = self.provider.fetch_eod(symbol, date(1900, 1, 1), today)
+            rejected_dates = []
+            bars = self.provider.fetch_eod(
+                symbol, date(1900, 1, 1), today, rejected_dates=rejected_dates
+            )
             if bars:
                 self.database.upsert_bars(bars)
                 self.database.mark_inactive(symbol)
@@ -534,7 +552,9 @@ class MarketSync:
                     and not self.store.cached("merger_review", symbol)[0]
                 ):
                     self.store.enqueue("merger_review", symbol, last.isoformat())
-            self.store.save(kind, symbol, {"rows": len(bars)})
+            self.store.save(
+                kind, symbol, {"rows": len(bars), "rejected_dates": rejected_dates}
+            )
         elif kind == "delayed_quote":
             self.store.save(kind, symbol, self.provider.fetch_delayed_quote(symbol))
         elif kind == "listing":
