@@ -73,6 +73,6 @@ Research section names and purpose:
 | `sessions`, `earnings_calendar` | Exchange session calendar and any supported earnings-calendar result. |
 | `figi`, `gleif`, `sec` | FIGI mapping, LEI entity record and SEC submissions/XBRL facts when the listing maps to those identifiers. |
 | `news`, `trials` | News metadata and health-sector clinical study matches; coverage and name matches are not guaranteed. |
-| `abn`, `abn_lookup`, `asic`, `nport`, `asx_fund`, `issuer_metrics`, `holdings` | Evidence-backed locally imported issuer/fund records and, when configured, ABN Lookup enrichment. Imports carry their original source and as-of date. |
+| `asic`, `nport`, `asx_fund`, `issuer_metrics`, `holdings` | Evidence-backed locally imported issuer/fund records. Imports carry their original source and as-of date. |
 | `ato`, `emissions` | Australian public corporate-transparency and emissions records; name matches are not identity verified. |
 | `abs`, `rba`, `commodities` | Shared macroeconomic and commodity observations. |

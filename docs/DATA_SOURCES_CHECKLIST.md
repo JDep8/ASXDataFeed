@@ -21,7 +21,6 @@ tokens in this file.
 | GDELT company news | Implemented, best-effort | Public query is rate-limited locally; upstream 429/availability failures are isolated to the news section. Name matching can be ambiguous. |
 | ABS CPI, RBA yields, World Bank commodity series | Implemented as shared macro sections | Cached per market, not a company-specific fundamental. The response contains the latest parsed observations. |
 | ATO corporate transparency and CER emissions | Implemented as candidate matches | Legal-name matches are explicitly `identity_verified: false`. Do not use candidates as verified issuer facts. |
-| ABN Lookup | Connector implemented; registration deferred | User reports the ABN Lookup registration website is currently down. Keep this as a later action; until a GUID is obtained, payload says not configured and no ABN Registry details are returned. Other source sections continue independently. The service is documented as free by ABN Lookup; registration requires review and acceptance of its agreement by the account holder. |
 | Shorted / ASIC short-interest | Deliberately not integrated | Shorted requires authenticated automated API access. Its current terms prohibit mirroring/copying website materials to another server, so do not cache or expose it through DailyBars without explicit written permission and an approved access plan. No token is requested or stored. |
 | Australian fund holdings / ASIC company disclosures / N-PORT imports | Import path available; data pending | `import_research.py` accepts dated source-linked records. No automatic verified holdings feed is configured. N-PORT is US fund data and will not cover ASX funds generally. |
 | NPI Registry | Out of scope | NPI is the US National Provider Identifier registry, not a general company or ASX security dataset. It is not wired into symbol research. |
@@ -40,7 +39,6 @@ as a verified zero or a complete issuer record.
 | [EODHD](https://eodhd.com/) | ASX listings, bulk daily prices, symbol history, historical distributions and splits, delayed quote, market fields | Existing paid entitlement and local key; usage reserved by worker | `returns`, `prices`, `market_snapshot`, `refresh-status` |
 | [Quova](https://quova.io/) | Company profile, financial statements/metrics, announced distributions and exchange calendar where entitled | Existing key and configured monthly credit budget; not every endpoint/asset is entitled | `financials`, `profiles`, `metrics`, `corporate-actions`, `upcoming_dividends` |
 | [SEC company facts](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) | SEC submissions and XBRL facts for mapped CIKs; no SEC key, User-Agent required | Approved contact email is set locally | `sec` |
-| [ABN Lookup web services](https://abr.business.gov.au/Tools/WebServices) | ABN/ACN legal entity data and registration status; limited JSON interface | Free web service, but requires registered GUID and agreement | `abn_lookup` |
 | [OpenFIGI](https://www.openfigi.com/api/documentation) | Identifier mapping, not financial fundamentals | Public unauthenticated tier; rate limits apply | `figi` |
 | [GLEIF](https://api.gleif.org/) | Legal Entity Identifier records and relationship data | Public API, no key configured | `gleif` |
 | [ClinicalTrials.gov API v2](https://clinicaltrials.gov/data-api/about-api) | Registered study fields, phases and status; issuer sponsorship match is uncertain | Public API | `trials` |
@@ -96,10 +94,6 @@ retry the session. Track `listed_symbols`, `priced_symbols`, `daily_bars`,
 - [x] Add isolated source jobs and provider health indicators.
 - [x] Keep the daily price store; return history by symbol and requested date.
 - [x] Add financials and research routes and external Postman examples.
-- [ ] Later: retry ABN Lookup web-service registration when its website is
-      available, review the official agreement, then run
-      `scripts/configure-research-keys.ps1` in PowerShell. The hidden prompt
-      writes only to local `.env`. Until then ABN Registry enrichment is absent.
 - [ ] Run the external Postman financials and research examples after the next
       deployment and verify Cloudflare Access and application response statuses.
 - [ ] After a worker cycle, review dashboard source health, last market date,

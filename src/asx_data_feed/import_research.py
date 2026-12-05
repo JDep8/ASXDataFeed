@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import re
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlparse
@@ -48,8 +47,6 @@ def load(store, records):
             raise ValueError(
                 "Expected long-only holdings with identifiers and fractional weights"
             )
-        if kind == "abn" and not re.fullmatch("[0-9]{11}", data["abn"]):
-            raise ValueError("Expected verified 11-digit ABN")
         if kind == "asic" and not (
             isinstance(data["short_shares"], int) and data["short_shares"] >= 0
         ):

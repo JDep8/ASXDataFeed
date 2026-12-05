@@ -1,15 +1,12 @@
 """Cached symbol research. Provider calls run exclusively in the durable worker."""
 
 import itertools
-import json
 import math
 import os
 import re
 import statistics
 import time
 from datetime import date, timedelta
-from urllib.parse import urlencode
-from urllib.request import urlopen
 
 import httpx
 
@@ -20,7 +17,6 @@ from .warehouse import utc_stamp
 DAY = 86400
 STATEMENTS = ("income", "balance", "cash_flow")
 IMPORTS = (
-    "abn",
     "asic",
     "nport",
     "asx_fund",
@@ -171,27 +167,6 @@ def refresh(sync, name, symbol, today):
                     if records
                 }
         data = {"cik": cik, "entity": facts["entityName"], "latest_facts": latest}
-    elif name == "abn_lookup":
-        source = "https://abr.business.gov.au/"
-        identifier = store.cached("import:abn", symbol)[1]["data"]["abn"]
-        query = urlencode(
-            {
-                "abn": identifier,
-                "callback": "callback",
-                "guid": os.environ["ABN_LOOKUP_GUID"],
-            }
-        )
-        try:
-            with urlopen(
-                source + "json/AbnDetails.aspx?" + query, timeout=15
-            ) as response:
-                raw = response.read().decode("utf-8-sig")
-            data = json.loads(raw[raw.index("(") + 1 : raw.rindex(")")])
-            if data.get("Abn") != identifier:
-                raise ProviderError("ABN lookup did not match")
-            data.pop("Message", None)
-        except (OSError, ValueError):
-            raise ProviderError("ABN Lookup unavailable") from None
     elif name == "trials":
         source = "https://clinicaltrials.gov/"
         data = read_json(
@@ -542,8 +517,6 @@ def context(store, symbol, listing, enabled, compare):
             )
         result[name] = shared
     holdings = result["holdings"]
-    if os.getenv("ABN_LOOKUP_GUID") and result["abn"].get("data"):
-        result["abn_lookup"] = section(store, "abn_lookup", symbol, 90)
     result["shorted"] = {
         "status": "not_integrated",
         "reason": "Automated caching and API access terms require separate approval.",

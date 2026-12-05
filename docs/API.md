@@ -35,7 +35,7 @@ The financial response contains `symbol`, `profile`, `period`, `statements` (`in
 
 ### Research fields
 
-Each research section carries `status`; populated results can include `data`, `source`, `checked_at`, and refresh metadata. Sections include `profiles`, `corporate-actions`, `metrics`, `sessions`, `earnings_calendar`, `figi`, `gleif`, `sec`, `news`, `trials`, `abn`, `abn_lookup`, `asic`, `nport`, `asx_fund`, `emissions`, `ato`, `abs`, `rba`, `commodities`, `issuer_metrics`, and `holdings`. `shorted` explicitly reports `not_integrated`. Sections report `not_configured`, `missing_mapping_or_configuration`, `awaiting_import`, `unavailable`, `pending`, `stale`, `failed` or `ready` where applicable. ABN Lookup requires a registered local GUID. Manual imports retain their source and as-of date. ATO and emissions name matches are candidates only and are not identity-verified.
+Each research section carries `status`; populated results can include `data`, `source`, `checked_at`, and refresh metadata. Sections include `profiles`, `corporate-actions`, `metrics`, `sessions`, `earnings_calendar`, `figi`, `gleif`, `sec`, `news`, `trials`, `asic`, `nport`, `asx_fund`, `emissions`, `ato`, `abs`, `rba`, `commodities`, `issuer_metrics`, and `holdings`. `shorted` explicitly reports `not_integrated`. Sections report `not_configured`, `missing_mapping_or_configuration`, `awaiting_import`, `unavailable`, `pending`, `stale`, `failed` or `ready` where applicable. Manual imports retain their source and as-of date. ATO and emissions name matches are candidates only and are not identity-verified.
 
 ## Snapshot payload
 

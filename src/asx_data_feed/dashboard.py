@@ -94,7 +94,6 @@ RESEARCH_SOURCES = (
         "QUOVA_API_KEY",
         26 * 3600,
     ),
-    ("ABN Lookup", ("abn_lookup",), "ABN_LOOKUP_GUID", 90 * 86400),
     ("OpenFIGI", ("figi",), None, 90 * 86400),
     ("GLEIF", ("gleif",), None, 90 * 86400),
     ("SEC EDGAR", ("sec",), "SEC_CONTACT_EMAIL", 30 * 86400),
