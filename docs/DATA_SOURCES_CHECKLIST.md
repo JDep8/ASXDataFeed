@@ -21,7 +21,7 @@ tokens in this file.
 | GDELT company news | Implemented, best-effort | Public query is rate-limited locally; upstream 429/availability failures are isolated to the news section. Name matching can be ambiguous. |
 | ABS CPI, RBA yields, World Bank commodity series | Implemented as shared macro sections | Cached per market, not a company-specific fundamental. The response contains the latest parsed observations. |
 | ATO corporate transparency and CER emissions | Implemented as candidate matches | Legal-name matches are explicitly `identity_verified: false`. Do not use candidates as verified issuer facts. |
-| ABN Lookup | Connector implemented; credential pending | Web service requires a registered GUID. User has not obtained one yet. Until supplied, payload says not configured. The service is documented as free by ABN Lookup; registration requires review and acceptance of its agreement by the account holder. |
+| ABN Lookup | Connector implemented; registration deferred | User reports the ABN Lookup registration website is currently down. Keep this as a later action; until a GUID is obtained, payload says not configured and no ABN Registry details are returned. Other source sections continue independently. The service is documented as free by ABN Lookup; registration requires review and acceptance of its agreement by the account holder. |
 | Shorted / ASIC short-interest | Deliberately not integrated | Shorted requires authenticated automated API access. Its current terms prohibit mirroring/copying website materials to another server, so do not cache or expose it through DailyBars without explicit written permission and an approved access plan. No token is requested or stored. |
 | Australian fund holdings / ASIC company disclosures / N-PORT imports | Import path available; data pending | `import_research.py` accepts dated source-linked records. No automatic verified holdings feed is configured. N-PORT is US fund data and will not cover ASX funds generally. |
 | NPI Registry | Out of scope | NPI is the US National Provider Identifier registry, not a general company or ASX security dataset. It is not wired into symbol research. |
@@ -96,9 +96,10 @@ retry the session. Track `listed_symbols`, `priced_symbols`, `daily_bars`,
 - [x] Add isolated source jobs and provider health indicators.
 - [x] Keep the daily price store; return history by symbol and requested date.
 - [x] Add financials and research routes and external Postman examples.
-- [ ] Register for an ABN Lookup web-service GUID, review the official agreement,
-      then run `scripts/configure-research-keys.ps1` in PowerShell. The hidden
-      prompt writes only to local `.env`.
+- [ ] Later: retry ABN Lookup web-service registration when its website is
+      available, review the official agreement, then run
+      `scripts/configure-research-keys.ps1` in PowerShell. The hidden prompt
+      writes only to local `.env`. Until then ABN Registry enrichment is absent.
 - [ ] Run the external Postman financials and research examples after the next
       deployment and verify Cloudflare Access and application response statuses.
 - [ ] After a worker cycle, review dashboard source health, last market date,
