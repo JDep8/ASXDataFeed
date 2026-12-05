@@ -18,7 +18,7 @@ $workerTriggers = @($worker, (New-ScheduledTaskTrigger -AtStartup))
 $jobs = @(
     @{ Name='ASXDataFeed Market Worker'; Command='sync-worker'; Trigger=$workerTriggers }
     @{ Name='ASXDataFeed Daily Ingestion'; Command='sync-market'; Trigger=(New-ScheduledTaskTrigger -Daily -At '16:30') }
-    @{ Name='ASXDataFeed Database Backup'; Command='backup'; Trigger=(New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '04:00') }
+    @{ Name='ASXDataFeed Database Backup'; Command='backup'; Trigger=(New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '05:00') }
 )
 foreach ($job in $jobs) {
     $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""$runner"" -Command $($job.Command)"

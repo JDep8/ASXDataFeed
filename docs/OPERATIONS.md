@@ -43,21 +43,49 @@ Both Windows services use Automatic startup. The API runs as LocalService;
 Windows recovery restarts it after 10 and 30 seconds. The tunnel connector runs
 as LocalSystem and has a 20-second recovery action. The last configured
 recovery action repeats after subsequent process failures. The three managed
-tasks run as LocalService. The market worker runs every five minutes and has an
-AtStartup trigger; daily ingestion and backup use StartWhenAvailable so a
-missed schedule can run when the computer is available again. Task actions
+ingestion and backup tasks run as LocalService; the daily maintenance task runs
+as LocalSystem. The market worker runs every five minutes and has an AtStartup
+trigger; daily ingestion and backup use StartWhenAvailable so a missed schedule
+can run when the computer is available again. The three managed task actions
 retry failures three times at five-minute intervals. An interactive login is
 unnecessary.
 
 After installing or updating tasks, use elevated PowerShell to run
-`scripts/register-market-tasks.ps1`; it now stops if it is not elevated and
-verifies each registration. Confirm all three task states are Ready. After a
-reboot, run `scripts/verify-startup.ps1`. It checks service startup modes,
-scheduled task presence/state, the worker's startup trigger, local health, and
-the updated dashboard. Allow
+`scripts/register-market-tasks.ps1` and then
+`scripts/register-daily-maintenance.ps1`; both stop if they are not elevated.
+The maintenance registration also configures the Windows Update schedule and
+moves the Sunday backup trigger to 05:00. After a reboot, run
+`scripts/verify-startup.ps1`. It checks service startup modes, scheduled task
+presence/state and key trigger times, the Windows Update policy, local health,
+and the updated dashboard. Allow
 one worker cycle and confirm its heartbeat advances. Run the external Postman
 suite with service credentials to validate authentication; an unauthenticated
 denial only checks the gateway.
+
+### Daily Windows maintenance
+
+Run `scripts/register-daily-maintenance.ps1` from elevated PowerShell to set
+Windows Update to download automatically and schedule daily installation at
+03:00 Windows local time. The same script registers
+`ASXDataFeed Daily Maintenance`: Windows Update installs at 03:00; the task
+checks at 04:05, waits while Windows servicing or the database backup is
+active, and requests a graceful restart once those operations are idle. It
+checks every 60 seconds until 08:00, then skips the restart if work is still
+active. An at-startup check detects an
+update-driven reboot after 03:00 and avoids a second restart. The backup task
+is scheduled for Sunday at 05:00, after the installation window; the maintenance
+check also defers while the market worker, daily ingestion, or backup task is
+running. A new task starting during the 60-second shutdown countdown cancels
+the restart and is checked again. Windows Update may take longer than the normal
+restart window when a larger update is installing; the script does not
+interrupt servicing. The fallback window closes at 08:00 to avoid restarting
+during normal daytime API use.
+
+The schedule follows the Windows time zone (`AUS Eastern Standard Time`) and
+adjusts for daylight saving. The 03:00 update cycle is before that day's
+00:00 UTC data-quota reset; the restart itself makes no provider requests, and
+the worker's quota controls continue to govern any queued work it resumes on
+startup. The daily market ingestion remains at 16:30 local time.
 
 Automatic startup and recovery reduce normal restart failures, but cannot
 guarantee service during power loss, operating-system failure, disk exhaustion,
@@ -91,13 +119,13 @@ working code and dependencies, checking database compatibility before restart.
 ## Setup and recovery
 
 1. Run scripts/install.ps1 from the checkout. Use .env.example as a template. Configure ASX_PROVIDER=eodhd, ASX_MANAGED_INGESTION=true, a dedicated real-data database, loopback binding, the EODHD key and a local ASX bearer token. Configure Quova key/budget and the Access issuer/application audience as applicable. Keep simulation on a separate database and port.
-2. From elevated PowerShell, run scripts/register-service.ps1 with -WinSWExecutable pointing to the verified local WinSW binary. Run scripts/register-market-tasks.ps1 for live ingestion and backup. Ensure the configured service accounts can read the app files and write to data and logs.
+2. From elevated PowerShell, run scripts/register-service.ps1 with -WinSWExecutable pointing to the verified local WinSW binary. Run scripts/register-market-tasks.ps1 for live ingestion and backup, then scripts/register-daily-maintenance.ps1 for Windows updates and guarded restarts. Ensure the configured service accounts can read the app files and write to data and logs.
 3. On a replacement host, attach the intended connector through the Cloudflare dashboard after checking for an already installed connector. The published hostname goes to the loopback origin and is protected by its service-auth policy. Keep the connector credentials on the server.
 4. Verify services, tasks, local health, dashboard, and a real symbol. From another network, run the external Postman suite with the app credentials.
 
 ```powershell
 Get-Service ASXDataFeedService,Cloudflared | Select-Object Name,Status,StartType
-Get-ScheduledTask -TaskName 'ASXDataFeed Market Worker','ASXDataFeed Daily Ingestion','ASXDataFeed Database Backup' | Select-Object TaskName,State
+Get-ScheduledTask -TaskName 'ASXDataFeed Market Worker','ASXDataFeed Daily Ingestion','ASXDataFeed Database Backup','ASXDataFeed Daily Maintenance' | Select-Object TaskName,State
 sc.exe qfailure ASXDataFeedService
 sc.exe qfailure Cloudflared
 Invoke-RestMethod http://127.0.0.1:8000/health
@@ -111,7 +139,7 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 | --- | --- |
 | ASXDataFeed Daily Ingestion | 16:30 Windows local time. Keep the Windows host on Sydney time. Bulk ASX prices and corporate actions, with missed-session reconciliation. |
 | ASXDataFeed Market Worker | Every five minutes. Market checks, queued history and stale requested sections. Jobs persist in SQLite. |
-| ASXDataFeed Database Backup | Sunday 04:00 Windows local time. Uses the SQLite backup facility and checks integrity. |
+| ASXDataFeed Database Backup | Sunday 05:00 Windows local time. Uses the SQLite backup facility and checks integrity. |
 
 The worker queues demand-ranked history during 23:00–23:54 UTC. An earlier explicit start can queue a deeper backfill. EODHD is tracked against a daily quota and Quova against a monthly quota. The worker defers work if the provider budget is unavailable.
 

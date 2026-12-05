@@ -19,7 +19,8 @@ foreach ($name in @('ASXDataFeedService', 'Cloudflared')) {
 foreach ($name in @(
     'ASXDataFeed Market Worker',
     'ASXDataFeed Daily Ingestion',
-    'ASXDataFeed Database Backup'
+    'ASXDataFeed Database Backup',
+    'ASXDataFeed Daily Maintenance'
 )) {
     try {
         $task = Get-ScheduledTask -TaskName $name -ErrorAction Stop
@@ -33,6 +34,37 @@ foreach ($name in @(
                 if (-not $hasStartupTrigger) {
                     $failures.Add('Market worker is missing its Windows startup trigger.')
                 }
+            } elseif ($name -eq 'ASXDataFeed Daily Ingestion') {
+                $hasDailyTrigger = @($task.Triggers | Where-Object {
+                    $_.CimClass.CimClassName -eq 'MSFT_TaskDailyTrigger' -and
+                    $_.StartBoundary -match 'T16:30:00'
+                }).Count -gt 0
+                if (-not $hasDailyTrigger) {
+                    $failures.Add('Daily ingestion task is not scheduled for 16:30 local time.')
+                }
+            } elseif ($name -eq 'ASXDataFeed Database Backup') {
+                $hasSundayTrigger = @($task.Triggers | Where-Object {
+                    $_.CimClass.CimClassName -eq 'MSFT_TaskWeeklyTrigger' -and
+                    $_.StartBoundary -match 'T05:00:00' -and
+                    $_.DaysOfWeek -eq 1
+                }).Count -gt 0
+                if (-not $hasSundayTrigger) {
+                    $failures.Add('Database backup task is not scheduled for Sunday at 05:00 local time.')
+                }
+            } elseif ($name -eq 'ASXDataFeed Daily Maintenance') {
+                $hasDailyTrigger = @($task.Triggers | Where-Object {
+                    $_.CimClass.CimClassName -eq 'MSFT_TaskDailyTrigger' -and
+                    $_.StartBoundary -match 'T04:05:00'
+                }).Count -gt 0
+                $hasStartupTrigger = @($task.Triggers | Where-Object {
+                    $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger'
+                }).Count -gt 0
+                if (-not $hasDailyTrigger -or -not $hasStartupTrigger) {
+                    $failures.Add('Daily maintenance task is missing its 04:05 schedule or startup check.')
+                }
+                if ($task.Principal.UserId -notin @('SYSTEM', 'NT AUTHORITY\SYSTEM')) {
+                    $failures.Add('Daily maintenance task is not running as LocalSystem.')
+                }
             }
             $info = Get-ScheduledTaskInfo -TaskName $name -ErrorAction Stop
             [pscustomobject]@{
@@ -45,6 +77,17 @@ foreach ($name in @(
     } catch {
         $failures.Add("Scheduled task is missing or unreadable: $name")
     }
+}
+
+try {
+    $updatePolicy = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -ErrorAction Stop
+    if ($updatePolicy.AUOptions -ne 4 -or $updatePolicy.ScheduledInstallDay -ne 0 -or $updatePolicy.ScheduledInstallTime -ne 3) {
+        $failures.Add('Windows Update is not configured for automatic daily installation at 03:00.')
+    } else {
+        [pscustomobject]@{ Check='Windows Update'; Name='Daily automatic install'; Result='03:00 local time' }
+    }
+} catch {
+    $failures.Add("Windows Update schedule is missing or unreadable: $($_.Exception.Message)")
 }
 
 try {
