@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS eod_prices (
     PRIMARY KEY (symbol, trading_date)
 );
 CREATE INDEX IF NOT EXISTS idx_eod_prices_date ON eod_prices(trading_date);
+CREATE INDEX IF NOT EXISTS idx_eod_prices_source ON eod_prices(source);
 CREATE TABLE IF NOT EXISTS dividend_history (
     symbol TEXT PRIMARY KEY REFERENCES symbols(symbol),
     events_json TEXT NOT NULL
@@ -65,6 +66,11 @@ CREATE TABLE IF NOT EXISTS symbol_listings (
 );
 """
 
+MIXED_PRICE_SOURCE = """
+SELECT 1 WHERE EXISTS (SELECT 1 FROM eod_prices WHERE source<?)
+            OR EXISTS (SELECT 1 FROM eod_prices WHERE source>?)
+"""
+
 
 class Database:
     """Persist and query validated market observations in one SQLite database."""
@@ -90,9 +96,7 @@ class Database:
 
     def validate_source(self, source: str) -> None:
         with self.connect() as connection:
-            other = connection.execute(
-                "SELECT 1 FROM eod_prices WHERE source <> ? LIMIT 1", (source,)
-            ).fetchone()
+            other = connection.execute(MIXED_PRICE_SOURCE, (source, source)).fetchone()
         if other:
             raise ValueError(
                 "Database contains prices from another provider. Use a separate database."
@@ -124,9 +128,7 @@ class Database:
         source = sources.pop()
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            if connection.execute(
-                "SELECT 1 FROM eod_prices WHERE source <> ? LIMIT 1", (source,)
-            ).fetchone():
+            if connection.execute(MIXED_PRICE_SOURCE, (source, source)).fetchone():
                 raise ValueError(
                     "Database contains prices from another provider. Use a separate database."
                 )
