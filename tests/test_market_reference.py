@@ -135,3 +135,13 @@ def test_confirmed_unused_quova_credits_are_available_again(tmp_path):
     assert store.reserve("quova", "2026-12", 7, 10, 10) == day
     with pytest.raises(QuotaUnavailable):
         store.reserve("quova", "2026-12", 1, 10, 10)
+
+
+def test_worker_can_skip_quota_limited_history_without_skipping_other_jobs(tmp_path):
+    store = Warehouse(Database(tmp_path / "jobs.db"))
+    store.initialize()
+    store.enqueue("quova_history", "BHP.AU")
+    store.enqueue("archived_history", "OLD.AU")
+    assert store.claim(exclude_kind="quova_history")["kind"] == "archived_history"
+    assert store.claim(exclude_kind="quova_history") is None
+    assert store.claim("quova_history")["kind"] == "quova_history"

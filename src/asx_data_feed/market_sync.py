@@ -590,7 +590,7 @@ class MarketSync:
 
     def run_franking_batch(
         self, first: dict, today: date, *, batch_size: int = 10
-    ) -> None:
+    ) -> bool:
         jobs = [first]
         while len(jobs) < batch_size and (job := self.store.claim("quova_history")):
             jobs.append(job)
@@ -601,7 +601,7 @@ class MarketSync:
         except QuotaUnavailable as exc:
             for job in jobs:
                 self.store.finish(job, str(exc), quota=True)
-            return
+            return False
         except ProviderError as exc:
             failure = str(exc)
         for job in jobs:
@@ -612,6 +612,7 @@ class MarketSync:
             self.store.finish(
                 job, None if result.get("complete") or unavailable else failure
             )
+        return True
 
     def queue_backfill(self, today: date) -> None:
         start = default_history_start(today, 10).isoformat()
@@ -695,15 +696,20 @@ class MarketSync:
                 archive.get("symbols", [])
             ):
                 self.store.enqueue("archived_history", ticker)
+        franking_deferred = False
         while time.monotonic() < end:
             if self.backfill_mode and datetime.now(UTC).minute >= 55:
                 break
-            job = self.store.claim()
+            job = (
+                self.store.claim(exclude_kind="quova_history")
+                if franking_deferred
+                else self.store.claim()
+            )
             if not job:
                 break
             try:
                 if job["kind"] == "quova_history":
-                    self.run_franking_batch(job, now.date())
+                    franking_deferred = not self.run_franking_batch(job, now.date())
                     continue
                 self.run_job(job, now.date())
             except QuotaUnavailable as exc:

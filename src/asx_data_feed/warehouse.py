@@ -182,7 +182,9 @@ class Warehouse:
                 ).fetchone()
             )
 
-    def claim(self, kind: str | None = None) -> dict | None:
+    def claim(
+        self, kind: str | None = None, *, exclude_kind: str | None = None
+    ) -> dict | None:
         now = time.time()
         with self.database.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -190,6 +192,7 @@ class Warehouse:
                 """SELECT j.* FROM sync_jobs j LEFT JOIN symbol_demand d ON d.symbol=j.symbol
                    WHERE j.state IN ('pending','running','failed') AND j.next_at<=?
                      AND (? IS NULL OR j.kind=?)
+                     AND (? IS NULL OR j.kind<>?)
                    ORDER BY CASE WHEN j.kind='history' AND d.symbol IS NULL THEN 3
                                  WHEN j.kind IN ('quova','adjustments') THEN 0
                                  WHEN j.kind='history' THEN 1
@@ -197,7 +200,7 @@ class Warehouse:
                             CASE WHEN j.kind='quova_history' THEN j.attempts ELSE 0 END,
                             COALESCE(d.last_requested,0) DESC, COALESCE(d.requests,0) DESC
                    LIMIT 1""",
-                (now, kind, kind),
+                (now, kind, kind, exclude_kind, exclude_kind),
             ).fetchone()
             if row:
                 conn.execute(
