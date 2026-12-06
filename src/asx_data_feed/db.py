@@ -309,7 +309,12 @@ class Database:
         """List stored instruments, classifications, and price coverage."""
         with self.connect() as connection:
             rows = connection.execute(
-                """SELECT s.symbol, s.name, s.exchange, s.currency, s.active,
+                """WITH price_coverage AS (
+                       SELECT symbol, MIN(trading_date) AS first_date,
+                              MAX(trading_date) AS last_date, COUNT(*) AS price_count
+                       FROM eod_prices GROUP BY symbol
+                   )
+                   SELECT s.symbol, s.name, s.exchange, s.currency, s.active,
                           COALESCE(
                             (SELECT type FROM listing_classifications c WHERE c.symbol=s.symbol
                              AND effective_date<=date('now')
@@ -317,12 +322,10 @@ class Database:
                             json_extract(l.metadata_json,'$.instrument_type')) AS instrument_type,
                           json_extract(l.metadata_json,'$.return_type') AS return_type,
                           json_extract(l.metadata_json,'$.provider_symbol') AS provider_symbol,
-                          MIN(p.trading_date) AS first_date,
-                          MAX(p.trading_date) AS last_date,
-                          COUNT(p.trading_date) AS price_count
-                   FROM symbols s LEFT JOIN eod_prices p ON p.symbol=s.symbol
+                          p.first_date, p.last_date, COALESCE(p.price_count, 0) AS price_count
+                   FROM symbols s LEFT JOIN price_coverage p ON p.symbol=s.symbol
                    LEFT JOIN symbol_listings l ON l.symbol=s.symbol
-                   GROUP BY s.symbol ORDER BY s.symbol"""
+                   ORDER BY s.symbol"""
             ).fetchall()
         return [dict(row) for row in rows]
 

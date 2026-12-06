@@ -22,6 +22,10 @@ INTERNAL_REFERENCES = re.compile(
     r"|delisted australia|data_sources_checklist|australian-market-design",
     re.IGNORECASE,
 )
+ACCESS_HEADERS = {
+    "CF-Access-Client-Id": "{{cfAccessClientId}}",
+    "CF-Access-Client-Secret": "{{cfAccessClientSecret}}",
+}
 
 
 def build_pack() -> None:
@@ -33,10 +37,28 @@ def build_pack() -> None:
             raise ValueError(f"Internal reference in external pack member {name}")
         if name.endswith(".json"):
             parsed = json.loads(data)
-            if name.endswith("environment.json") and any(
-                row["value"] for row in parsed["values"] if row["type"] == "secret"
-            ):
-                raise ValueError("The exported Postman environment has a secret value")
+            if name.endswith("environment.json"):
+                secrets = {
+                    row["key"]: row["value"]
+                    for row in parsed["values"]
+                    if row["type"] == "secret"
+                }
+                if secrets != {"cfAccessClientId": "", "cfAccessClientSecret": ""}:
+                    raise ValueError(
+                        "Only blank Cloudflare secret values belong in the export"
+                    )
+            elif name.endswith("collection.json"):
+                if parsed.get("auth") != {"type": "noauth"}:
+                    raise ValueError(
+                        "The collection must use explicit Cloudflare headers"
+                    )
+                for item in parsed["item"]:
+                    request = item["request"]
+                    headers = {
+                        header["key"]: header["value"] for header in request["header"]
+                    }
+                    if headers != ACCESS_HEADERS or request.get("auth"):
+                        raise ValueError(f"Unexpected authentication on {item['name']}")
         files[name] = data
 
     PACK.parent.mkdir(parents=True, exist_ok=True)

@@ -38,6 +38,18 @@ with `pending`, `stale`, `unavailable`, or `not_configured` status. The
 See `docs/API.md` for routes and behavior and `docs/API-FIELDS.md` for the
 complete field dictionary.
 
+## Build against API v1 during backfills
+
+The backfill uses the existing v1 routes, fields, and types. As data arrives,
+historical arrays can grow, dates and counts can update, and nullable fields
+can gain values. Handle empty arrays, missing optional fields, and pending
+statuses. Clients can begin integration now and should tolerate future
+additive fields.
+
+For a personal web or mobile app, put the two Cloudflare credentials in a
+backend or local development proxy and call that proxy from the app. Keep
+the secret out of browser bundles and distributed app builds.
+
 For integration questions, see the [client workflows](../docs/API-USE-CASES.md).
 The collection includes examples for dividend franking, benchmark discovery
 and prices, historical holdings, and LIC classification.

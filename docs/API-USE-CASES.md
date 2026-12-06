@@ -4,6 +4,10 @@ All examples are relative to the HTTPS base URL in the external Postman
 environment. Dates use `YYYY-MM-DD`. Authenticate using the credentials
 configured in that environment.
 
+Backfills use the existing v1 response structure. Expect data availability
+and coverage to improve as jobs finish, including nullable franking fields
+and archived price intervals.
+
 ## Find franking on a dividend
 
 Request `GET /v1/returns/BHP.AU` and inspect `dividends.past[]`. Match the

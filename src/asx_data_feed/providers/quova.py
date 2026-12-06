@@ -19,12 +19,18 @@ def fetch_announced_dividends(
     start: date | None = None,
     usage: list[int] | None = None,
     failures: dict[str, str] | None = None,
+    identifiers: dict[str, str] | None = None,
 ) -> dict[str, list[dict]]:
     """Fetch upcoming and recently announced per-symbol distribution events."""
     names = {f"ASX:{symbol.removesuffix('.AU')}": symbol for symbol in symbols}
+    requested = {
+        (identifiers or {}).get(symbol, canonical): symbol
+        for canonical, symbol in names.items()
+    }
+    returned_names = {key.upper(): value for key, value in (names | requested).items()}
     query = urlencode(
         {
-            "symbols": ",".join(names),
+            "symbols": ",".join(requested),
             "from": (start or today - timedelta(days=180)).isoformat(),
             "to": (today if start else today + timedelta(days=365)).isoformat(),
         }
@@ -52,14 +58,14 @@ def fetch_announced_dividends(
         usage.append(credits)
     if failures is not None:
         for error in payload.get("errors") or ():
-            symbol = names.get(error.get("symbol"))
+            symbol = returned_names.get(str(error.get("symbol", "")).upper())
             if symbol and isinstance(error.get("code"), str):
                 failures[symbol] = error["code"]
     results = {}
     for listing in payload.get("data", []):
-        symbol = names.get(
-            listing.get("symbol") or (listing.get("instrument") or {}).get("symbol")
-        )
+        instrument = listing.get("instrument") or {}
+        symbol = returned_names.get(str(listing.get("symbol", "")).upper())
+        symbol = symbol or returned_names.get(str(instrument.get("symbol", "")).upper())
         if not symbol:
             continue
         events = []

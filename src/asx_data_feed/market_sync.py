@@ -421,7 +421,12 @@ class MarketSync:
         self.store.save(kind, "AU", {"count": len(events)})
 
     def load_quova(
-        self, symbols: tuple[str, ...], today: date, *, historical: bool = False
+        self,
+        symbols: tuple[str, ...],
+        today: date,
+        *,
+        historical: bool = False,
+        identifiers: dict[str, str] | None = None,
     ) -> None:
         """Fetch dividend results and account for confirmed usage per request."""
         if not self.settings.quova_api_key:
@@ -445,6 +450,7 @@ class MarketSync:
                 today,
                 usage=usage,
                 failures=failures,
+                identifiers=identifiers,
                 **({"start": date(1900, 1, 1)} if historical else {}),
             )
         except ProviderError as exc:
@@ -462,7 +468,7 @@ class MarketSync:
                 self.store.save("quova", symbol, {"events": events})
             self.store.merge_quova_history(symbol, events, today, historical=historical)
         unavailable = set()
-        if historical:
+        if historical and not identifiers:
             for symbol, code in failures.items():
                 if code in {
                     "instrument_not_found",

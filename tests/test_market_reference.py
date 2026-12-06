@@ -145,3 +145,40 @@ def test_worker_can_skip_quota_limited_history_without_skipping_other_jobs(tmp_p
     assert store.claim(exclude_kind="quova_history")["kind"] == "archived_history"
     assert store.claim(exclude_kind="quova_history") is None
     assert store.claim("quova_history")["kind"] == "quova_history"
+
+
+def test_quova_isin_lookup_uses_canonical_ticker_for_storage(monkeypatch):
+    import io
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    from asx_data_feed.providers import quova
+
+    def response(request, **_kwargs):
+        assert parse_qs(urlsplit(request.full_url).query)["symbols"] == [
+            "isin:AU000000BHP4"
+        ]
+        payload = {
+            "data": [
+                {
+                    "instrument": {"symbol": "ASX:BHP"},
+                    "dividends": [
+                        {"exDate": "2025-01-01", "au": {"frankingCredit": 0.4}}
+                    ],
+                }
+            ],
+            "meta": {"credits": 1},
+        }
+        return io.BytesIO(json.dumps(payload).encode())
+
+    monkeypatch.setattr(quova, "urlopen", response)
+    usage = []
+    events = quova.fetch_announced_dividends(
+        "test-only",
+        ("BHP.AU",),
+        date(2026, 12, 7),
+        identifiers={"BHP.AU": "isin:AU000000BHP4"},
+        usage=usage,
+    )
+    assert events["BHP.AU"][0]["franking_credit_per_share"] == 0.4
+    assert usage == [1]
