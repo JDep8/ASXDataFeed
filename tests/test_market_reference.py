@@ -118,3 +118,20 @@ def test_archive_keeps_valid_bars_and_reports_rejected_dates(monkeypatch):
     )
     assert [b.date for b in rows] == [date(2020, 1, 3)]
     assert rejected == ["split:2020-01-03", "2020-01-02"]
+
+
+def test_confirmed_unused_quova_credits_are_available_again(tmp_path):
+    import pytest
+
+    from asx_data_feed.warehouse import QuotaUnavailable
+
+    store = Warehouse(Database(tmp_path / "credits.db"))
+    store.initialize()
+    day = store.reserve("quova", "2026-12", 10, 10, 10)
+    assert day is not None
+    with pytest.raises(QuotaUnavailable):
+        store.reserve("quova", "2026-12", 1, 10, 10)
+    store.release_quova_credits("2026-12", day, 7)
+    assert store.reserve("quova", "2026-12", 7, 10, 10) == day
+    with pytest.raises(QuotaUnavailable):
+        store.reserve("quova", "2026-12", 1, 10, 10)

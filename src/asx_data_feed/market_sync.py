@@ -423,20 +423,25 @@ class MarketSync:
     ) -> None:
         if not self.settings.quova_api_key:
             raise ProviderError("Quova key is not configured")
-        self.store.reserve(
+        period = today.strftime("%Y-%m")
+        reserved_day = self.store.reserve(
             "quova",
-            today.strftime("%Y-%m"),
+            period,
             len(symbols),
             self.settings.quova_monthly_credits * 9 // 10
             if historical
             else self.settings.quova_monthly_credits,
             10,
         )
+        usage: list[int] = []
+        failures: dict[str, str] = {}
         try:
             results = fetch_announced_dividends(
                 self.settings.quova_api_key,
                 symbols,
                 today,
+                usage=usage,
+                failures=failures,
                 **({"start": date(1900, 1, 1)} if historical else {}),
             )
         except ProviderError as exc:
@@ -444,12 +449,31 @@ class MarketSync:
                 "provider_status", "quova", {"ok": False, "error": str(exc)}
             )
             raise
+        if reserved_day and usage and usage[0] < len(symbols):
+            self.store.release_quova_credits(
+                period, reserved_day, len(symbols) - usage[0]
+            )
         self.store.save("provider_status", "quova", {"ok": True})
         for symbol, events in results.items():
             if not historical:
                 self.store.save("quova", symbol, {"events": events})
             self.store.merge_quova_history(symbol, events, today, historical=historical)
-        if any(symbol not in results for symbol in symbols):
+        unavailable = set()
+        if historical:
+            for symbol, code in failures.items():
+                if code in {
+                    "instrument_not_found",
+                    "invalid_symbol",
+                    "not_supported",
+                    "data_unavailable",
+                }:
+                    self.store.save(
+                        "quova_history_unavailable", symbol, {"reason": code}
+                    )
+                    unavailable.add(symbol)
+        if any(
+            symbol not in results and symbol not in unavailable for symbol in symbols
+        ):
             raise ProviderError("Quova did not resolve one or more ASX symbols")
 
     def run_job(self, job: dict, today: date) -> None:
@@ -564,9 +588,11 @@ class MarketSync:
         else:
             raise ValueError(f"Unknown job kind: {kind}")
 
-    def run_franking_batch(self, first: dict, today: date) -> None:
+    def run_franking_batch(
+        self, first: dict, today: date, *, batch_size: int = 10
+    ) -> None:
         jobs = [first]
-        while len(jobs) < 10 and (job := self.store.claim("quova_history")):
+        while len(jobs) < batch_size and (job := self.store.claim("quova_history")):
             jobs.append(job)
         symbols = tuple(job["symbol"] for job in jobs)
         failure = None
@@ -580,7 +606,12 @@ class MarketSync:
             failure = str(exc)
         for job in jobs:
             _, result = self.store.cached("quova_history", job["symbol"])
-            self.store.finish(job, None if result.get("complete") else failure)
+            unavailable = self.store.cached("quova_history_unavailable", job["symbol"])[
+                0
+            ]
+            self.store.finish(
+                job, None if result.get("complete") or unavailable else failure
+            )
 
     def queue_backfill(self, today: date) -> None:
         start = default_history_start(today, 10).isoformat()

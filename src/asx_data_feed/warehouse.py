@@ -254,8 +254,9 @@ class Warehouse:
 
     def reserve(
         self, provider: str, period: str, cost: int, budget: int, rpm: int
-    ) -> None:
+    ) -> str | None:
         now = time.time()
+        reserved_day = None
         with self.database.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
@@ -279,10 +280,11 @@ class Warehouse:
             if used + cost > budget or recent >= rpm:
                 raise QuotaUnavailable(f"{provider} quota or rate reserve reached")
             if provider == "quova":
+                reserved_day = day.isoformat()
                 conn.execute(
                     """INSERT INTO quova_daily_credits VALUES (?,?)
                        ON CONFLICT(day) DO UPDATE SET calls=calls+excluded.calls""",
-                    (day.isoformat(), cost),
+                    (reserved_day, cost),
                 )
             conn.execute(
                 """INSERT INTO request_quota VALUES (?,?,?)
@@ -290,6 +292,19 @@ class Warehouse:
                 (provider, period, cost),
             )
             conn.execute("INSERT INTO quota_requests VALUES (?,?)", (provider, now))
+        return reserved_day
+
+    def release_quova_credits(self, period: str, day: str, unused: int) -> None:
+        """Release the unused part of a successful, metered request reservation."""
+        with self.database.connect() as conn:
+            conn.execute(
+                "UPDATE request_quota SET calls=max(0,calls-?) WHERE provider='quova' AND period=?",
+                (unused, period),
+            )
+            conn.execute(
+                "UPDATE quova_daily_credits SET calls=max(0,calls-?) WHERE day=?",
+                (unused, day),
+            )
 
     def history_state(
         self,

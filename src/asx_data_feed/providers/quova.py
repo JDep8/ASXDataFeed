@@ -12,7 +12,13 @@ from .eodhd import ProviderError
 
 
 def fetch_announced_dividends(
-    key: str, symbols: tuple[str, ...], today: date, *, start: date | None = None
+    key: str,
+    symbols: tuple[str, ...],
+    today: date,
+    *,
+    start: date | None = None,
+    usage: list[int] | None = None,
+    failures: dict[str, str] | None = None,
 ) -> dict[str, list[dict]]:
     """Fetch upcoming and recently announced per-symbol distribution events."""
     names = {f"ASX:{symbol.removesuffix('.AU')}": symbol for symbol in symbols}
@@ -35,6 +41,14 @@ def fetch_announced_dividends(
     except (URLError, TimeoutError, ValueError):
         raise ProviderError("Quova request failed") from None
 
+    credits = (payload.get("meta") or {}).get("credits")
+    if usage is not None and type(credits) is int and credits >= 0:
+        usage.append(credits)
+    if failures is not None:
+        for error in payload.get("errors") or ():
+            symbol = names.get(error.get("symbol"))
+            if symbol and isinstance(error.get("code"), str):
+                failures[symbol] = error["code"]
     results = {}
     for listing in payload.get("data", []):
         symbol = names.get(
