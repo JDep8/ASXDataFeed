@@ -194,6 +194,7 @@ class Warehouse:
                                  WHEN j.kind IN ('quova','adjustments') THEN 0
                                  WHEN j.kind='history' THEN 1
                                  WHEN j.kind IN ('quova_history','archived_history') THEN 4 ELSE 2 END,
+                            CASE WHEN j.kind='quova_history' THEN j.attempts ELSE 0 END,
                             COALESCE(d.last_requested,0) DESC, COALESCE(d.requests,0) DESC
                    LIMIT 1""",
                 (now, kind, kind),
