@@ -331,6 +331,7 @@ class MarketSync:
             self.store.enqueue("adjustments", symbol)
 
     def load_benchmark(self, symbol: str, today: date) -> None:
+        """Store full benchmark history initially and overlap recent closes on refresh."""
         name, code, return_type = BENCHMARKS[symbol]
         latest = self.database.latest_bar(symbol)
         start = (
@@ -370,6 +371,7 @@ class MarketSync:
         )
 
     def load_asx_reference(self, kind: str, today: date) -> None:
+        """Refresh one authorised reference dataset and derive safe follow-up work."""
         if kind == "code_changes":
             events = asx_reference.code_changes(
                 asx_reference.get(asx_reference.CODE_CHANGES).text
@@ -421,6 +423,7 @@ class MarketSync:
     def load_quova(
         self, symbols: tuple[str, ...], today: date, *, historical: bool = False
     ) -> None:
+        """Fetch dividend results and account for confirmed usage per request."""
         if not self.settings.quova_api_key:
             raise ProviderError("Quova key is not configured")
         period = today.strftime("%Y-%m")
@@ -477,6 +480,7 @@ class MarketSync:
             raise ProviderError("Quova did not resolve one or more ASX symbols")
 
     def run_job(self, job: dict, today: date) -> None:
+        """Dispatch a leased unit of market, archive, or reference work."""
         kind, symbol = job["kind"], job["symbol"]
         if not self.settings.asx_reference_automation and kind in {
             "code_changes",
@@ -591,6 +595,7 @@ class MarketSync:
     def run_franking_batch(
         self, first: dict, today: date, *, batch_size: int = 10
     ) -> bool:
+        """Finish each symbol independently and signal a shared quota deferral."""
         jobs = [first]
         while len(jobs) < batch_size and (job := self.store.claim("quova_history")):
             jobs.append(job)
@@ -615,6 +620,7 @@ class MarketSync:
         return True
 
     def queue_backfill(self, today: date) -> None:
+        """Queue missing ten-year equity coverage in demand order."""
         start = default_history_start(today, 10).isoformat()
         with self.database.connect() as conn:
             tickers = conn.execute(
@@ -634,6 +640,7 @@ class MarketSync:
             self.store.enqueue("history", row["symbol"], start)
 
     def worker(self, *, seconds: int = 210) -> None:
+        """Refresh market state and run independent jobs within the worker window."""
         end = time.monotonic() + seconds
         now = sydney_now()
         utc_now = datetime.now(UTC)

@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS symbol_listings (
 );
 """
 
+# Two index ranges preserve the single-source invariant without scanning history.
 MIXED_PRICE_SOURCE = """
 SELECT 1 WHERE EXISTS (SELECT 1 FROM eod_prices WHERE source<?)
             OR EXISTS (SELECT 1 FROM eod_prices WHERE source>?)
@@ -203,6 +204,7 @@ class Database:
         return len(bars)
 
     def save_listing_events(self, events: Sequence[dict]) -> None:
+        """Validate and upsert dated listing facts with their evidence links."""
         rows = []
         for event in events:
             kind = event["kind"]
@@ -229,6 +231,7 @@ class Database:
             )
 
     def listing_events(self, symbol: str) -> list[dict]:
+        """Return events where the ticker is the affected listing or its successor."""
         with self.connect() as conn:
             return [
                 json.loads(row["payload"])
@@ -242,6 +245,7 @@ class Database:
             ]
 
     def retire_listings(self, universe: dict, today: date) -> None:
+        """Use verified listing events together with current inventory to set active flags."""
         with self.connect() as conn:
             rows = conn.execute(
                 """
@@ -256,10 +260,12 @@ class Database:
             )
 
     def mark_inactive(self, symbol: str) -> None:
+        """Keep stored prices while excluding a confirmed archive ticker from active jobs."""
         with self.connect() as conn:
             conn.execute("UPDATE symbols SET active=0 WHERE symbol=?", (symbol,))
 
     def save_lic_report(self, symbols: set[str], period: date, source: str) -> None:
+        """Replace the monthly LIC classification snapshot atomically."""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             current = conn.execute("""
@@ -283,6 +289,7 @@ class Database:
     def save_classification_notice(
         self, symbol, classification, effective_date, source
     ):
+        """Preserve a verified listing notice until the matching report confirms it."""
         if classification not in {"LIC", "LIT", "Common Stock"}:
             raise ValueError("Unknown listing classification")
         if not symbol.upper().endswith(".AU") or not source.startswith("https://"):
@@ -299,6 +306,7 @@ class Database:
             )
 
     def list_symbols(self) -> list[dict]:
+        """List stored instruments, classifications, and price coverage."""
         with self.connect() as connection:
             rows = connection.execute(
                 """SELECT s.symbol, s.name, s.exchange, s.currency, s.active,
@@ -372,6 +380,7 @@ class Database:
         return [dict(row) for row in rows]
 
     def linked_history(self, symbol, start=None, end=None, limit=None, as_of=None):
+        """Read date-bounded bars across verified same-listing ticker aliases."""
         with self.connect() as conn:
             spans = self._linked_intervals(conn, symbol.upper(), as_of)
             rows = []
@@ -395,6 +404,7 @@ class Database:
             return [dict(row) for row in rows[:limit]]
 
     def latest_linked_bar(self, symbol: str, as_of: date | None = None):
+        """Find the newest bar for the listing selected by the optional identity date."""
         with self.connect() as conn:
             candidates = []
             for ticker, lower, upper in self._linked_intervals(
@@ -413,6 +423,7 @@ class Database:
             return dict(latest) if latest else None
 
     def linked_intervals(self, symbol: str, as_of: date | None = None):
+        """Return alias intervals for date-aligned price and dividend lookup."""
         with self.connect() as conn:
             return self._linked_intervals(conn, symbol.upper(), as_of)
 

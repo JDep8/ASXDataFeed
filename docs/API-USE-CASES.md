@@ -18,15 +18,41 @@ state into the after-tax card. For upcoming payments, use
 
 Request `GET /v1/symbols` and select items with
 `instrument_type == "benchmark"`. Use `return_type` to distinguish
-`price`, `total_return`, and `volatility`. Example tickers include:
+`price`, `total_return`, and `volatility`. The Australian benchmark catalogue is listed below.
 
-| Ticker | Series |
-| --- | --- |
-| `XAO` | All Ordinaries |
-| `XFL` | ASX 50 |
-| `XJO` | ASX 200 price index |
-| `XJOAI` | ASX 200 accumulation index |
-| `XKO` | ASX 300 |
+| Ticker | Series | Return type |
+| --- | --- | --- |
+| `XAO` | All Ordinaries | `price` |
+| `XTL` | ASX 20 | `price` |
+| `XFL` | ASX 50 | `price` |
+| `XTO` | ASX 100 | `price` |
+| `XJO` | ASX 200 | `price` |
+| `XJOAI` | ASX 200 Accumulation | `total_return` |
+| `XKO` | ASX 300 | `price` |
+| `XMD` | ASX MidCap 50 | `price` |
+| `XSO` | ASX Small Ordinaries | `price` |
+| `XEC` | ASX Emerging Companies | `price` |
+| `XJR` | ASX 200 Resources | `price` |
+| `XPJ` | ASX 200 A-REIT | `price` |
+| `XTX` | ASX All Technology | `price` |
+| `VIX` | ASX 200 VIX | `volatility` |
+| `XBK` | ASX 200 Banks | `price` |
+| `XDJ` | ASX 200 Consumer Discretionary | `price` |
+| `XEJ` | ASX 200 Energy | `price` |
+| `XFJ` | ASX 200 Financials | `price` |
+| `XHJ` | ASX 200 Health Care | `price` |
+| `XIJ` | ASX 200 Information Technology | `price` |
+| `XMJ` | ASX 200 Materials | `price` |
+| `XNJ` | ASX 200 Industrials | `price` |
+| `XSJ` | ASX 200 Consumer Staples | `price` |
+| `XTJ` | ASX 200 Telecommunication Services | `price` |
+| `XUJ` | ASX 200 Utilities | `price` |
+| `XGD` | All Ordinaries Gold | `price` |
+| `XAF` | ASX All Australian 50 | `price` |
+| `XAT` | ASX All Australian 200 | `price` |
+| `XDI` | ASX Dividend Opportunities | `price` |
+| `XMM` | ASX 300 Metals and Mining | `price` |
+| `XXJ` | ASX 200 Financials ex A-REIT | `price` |
 
 Fetch `GET /v1/prices/XJO/history?start=2026-11-01&end=2026-12-04` for
 daily price levels, and request the same dates for `XJOAI` for total-return
@@ -35,7 +61,8 @@ histories, start at the inventory item's `first_date`, set `limit=5000`,
 and paginate by moving `start` to the calendar day after the last returned
 `trading_date`. Align the daily rows on common trading dates, then rebase
 each series to its own first common close for a percentage comparison.
-Coverage can start on different dates.
+Coverage can start on different dates. Treat a date with no stored close as a
+gap. A volatility index is a separate indicator and should use its own axis.
 
 ## Follow a historic holding
 
@@ -58,5 +85,5 @@ is currently recorded.
 
 Request `GET /v1/symbols` and filter `items` to
 `instrument_type == "LIC"`. For current LICs also require `active=1`.
-Use the returned `symbol` on the usual price and snapshot routes. A
-classification can be null when unavailable.
+Use the returned `symbol` on the usual price and snapshot routes. For example, `AFI.AU` is a listed investment company. A classification can be
+null when unavailable.

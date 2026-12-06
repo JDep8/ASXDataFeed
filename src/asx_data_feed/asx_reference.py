@@ -23,6 +23,7 @@ CODE = re.compile(r"[A-Z0-9]{3,6}")
 
 
 def notices(symbol: str, year: int, pattern: str) -> list[dict]:
+    """Retrieve candidate notice links for review before a listing change is applied."""
     query = urlencode(
         {
             "by": "asxCode",
@@ -45,6 +46,7 @@ def notices(symbol: str, year: int, pattern: str) -> list[dict]:
 
 
 def get(url):
+    """Retrieve an authorised public reference input with a bounded timeout."""
     try:
         response = httpx.get(url, timeout=12, follow_redirects=True)
         response.raise_for_status()
@@ -54,6 +56,7 @@ def get(url):
 
 
 def code_changes(html):
+    """Parse dated code and name changes from the published yearly tables."""
     years = re.findall(r'data-cmp-hook-tabs="tab">\s*(20\d\d)\s*</li>', html)
     tables = re.findall(r"<table\b[^>]*>(.*?)</table>", html, re.DOTALL | re.IGNORECASE)
     if not years or len(years) != len(tables):
@@ -102,6 +105,7 @@ def code_changes(html):
 
 
 def removals(rows):
+    """Normalise explicit listing removals with their effective dates."""
     if not isinstance(rows, list) or not rows:
         raise ProviderError("ASX removal list was unavailable")
     return [
@@ -119,6 +123,7 @@ def removals(rows):
 
 
 def latest_lic_workbook(html):
+    """Find the newest dated workbook from the report directory."""
     matches = re.findall(
         r'href="(/content/dam/asx/issuers/asx-investment-products-reports/'
         r'(20\d\d)/excel/asx-investment-products-([a-z]+)-\2[^"/]*\.xlsx)"',
@@ -139,6 +144,7 @@ def latest_lic_workbook(html):
 
 
 def lic_symbols(content):
+    """Read company shares from the LIC and LIT worksheet."""
     workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
     try:
         result = {

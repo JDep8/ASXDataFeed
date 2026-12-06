@@ -79,6 +79,7 @@ from the API. Do not treat a gateway error page as an API response body.
 | Parameter | Type | Meaning |
 | --- | --- | --- |
 | `start` | Date, optional | Include daily bars from this date through the latest stored date. The date is inclusive. The route has no row-count limit. A request can queue any missing history. |
+| `as_of` | Date, optional | Select the listing identity when a ticker was reused. |
 | `include_delayed_quote` | Boolean, optional, default `false` | Include `delayed_quote` when requested. Its value can be `null` while a background refresh is pending or unavailable. |
 
 The response includes `symbol`, identity and listing fields, `as_of`,
@@ -122,7 +123,8 @@ configuration remain marked as unavailable, unmapped, or not configured.
 
 ### Daily bars
 
-`GET /v1/prices/{symbol}/latest` returns one bar object.
+`GET /v1/prices/{symbol}/latest` returns one bar object and accepts the optional
+`as_of` listing identity date.
 
 `GET /v1/prices/{symbol}/history` accepts:
 

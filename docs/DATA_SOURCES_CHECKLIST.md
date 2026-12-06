@@ -10,9 +10,12 @@ tokens in this file.
 | Area | State | Evidence / next action |
 | --- | --- | --- |
 | ASX daily prices and all-listing inventory | Implemented | EODHD bulk-last-day ingestion stores daily OHLCV and listing fields. Confirm current-session arrival in the dashboard after 16:30 Sydney. |
-| Daily history and 3/5/10-year reference prices | Implemented, backfill ongoing | Store daily rows. Requests record symbol demand and queue missing history; worker prioritizes requested symbols and limits EODHD usage. Check `/v1/refresh-status` for coverage. |
+| Daily history and 3/5/10-year reference prices | Implemented, production batch complete | Store daily rows. Requests record symbol demand and queue missing history; worker prioritizes requested symbols and limits EODHD usage. Check `/v1/refresh-status` for coverage. |
 | Historical repair and dividends | Implemented | EODHD history and distributions are cached; changed distributions queue adjusted-price repair. |
-| Upcoming dividends / franking | Implemented with Quova | Quova events are cached and refreshed by the worker; missing fields remain null. The data is not a personal holdings forecast. |
+| Historical and upcoming dividends and franking | Implemented and backfilled | Quova events are saved and matched by ex-date, currency and unadjusted cash amount. Missing credits stay null. The worker refreshes recent and pending events. |
+| Australian benchmarks | 31 production series | Check the live `benchmark` inventory, observed date ranges, and result type. Specialist and bond indices without an authorised daily connection remain deferred. |
+| Delisted prices and listing identity | Archive backfill complete, verified events imported | The archive processed 2,097 codes. Dated ticker aliases, merger terms and removal evidence are stored separately from price bars. An absent ticker or an unverified candidate cannot establish a successor. |
+| Listed investment companies | October 2026 snapshot imported | The ASX report provided 67 confirmed company classifications. Use the local monthly import and reviewed admission or conversion notices. |
 | Company profiles and financial statements | Implemented, provider coverage varies | `/v1/financials/{symbol}` includes annual, half-year, TTM and quarterly requests, income/balance/cash-flow periods, EPS line items and derived ratios. Confirm each period's status and as-of date. ETFs do not receive company statements from this connector. |
 | One-symbol research payload | Implemented | `/v1/research/{symbol}` returns independent source sections and freshness/status metadata. Optional `compare` computes overlap from manually imported fund holdings. |
 | SEC company facts | Implemented, mapping-limited | Public data.sec.gov requests use the approved `SEC_CONTACT_EMAIL`; no SEC API key is required. Only securities with a usable CIK can be queried. Facts are returned as SEC XBRL data, not normalized Australian accounting statements. |
@@ -26,7 +29,7 @@ tokens in this file.
 | NPI Registry | Out of scope | NPI is the US National Provider Identifier registry, not a general company or ASX security dataset. It is not wired into symbol research. |
 | Provider-failure isolation | Implemented | Each source refresh is an independent durable job. A provider exception marks that job failed and the worker continues with other jobs. The API still returns independent cached sections and statuses. |
 | Source health dashboard | Implemented in code | Shows latest check age and failed job counts by provider/source. It reads recorded checks; it does not make quota-consuming live probes when the page loads. |
-| Postman and technical docs | Updated in code | External suite includes Cloudflare Access headers only and examples for snapshot, financials and research. |
+| Postman and technical docs | Release pack rebuilt | The external pack documents franking, benchmark comparisons, historical holdings and LIC discovery without internal provider notes. |
 
 ## Source reference and field availability
 
@@ -70,14 +73,11 @@ the latest close.
 
 ## Storage and backfill decision
 
-Keep daily OHLCV records. The live store measured on 6 December 2026 contained
-309,113 bars across 1,960 priced symbols in a 54.5 MB SQLite file; the data
-volume is small relative to the machine's available storage. BHP returned
-2,532 ten-year daily rows; its history JSON was approximately 620 KB before
-compression and 67 KB with gzip. One symbol per request is therefore a
-reasonable payload. If a client wants smaller chart responses, add an optional
-weekly aggregation view while retaining daily source rows. Do not replace the
-canonical daily store with weekly data.
+Keep daily OHLCV records. The production archive backfill recorded 5,421,981
+valid bars for 2,087 delisted ticker jobs. Ten archive jobs returned no valid
+bars. Use `/v1/refresh-status` for current storage and coverage counts and
+`first_date` and `last_date` for a single instrument. Archived instruments
+remain queryable, including when no date-backed successor is known.
 
 The Windows market worker queues missing ten-year history during the daily
 23:00–23:54 UTC window, prioritizes requested symbols, and reserves EODHD

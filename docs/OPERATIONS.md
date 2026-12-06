@@ -8,7 +8,9 @@ The [API contract](API.md), [field dictionary](API-FIELDS.md),
 [Postman suites](../postman/README.md) describe the current v1 interface and
 remaining source setup. For the external developer ZIP, package API.md, API-FIELDS.md,
 API-USE-CASES.md, README.external.md and the two DailyBars.external Postman JSON
-files. Keep internal source and operations notes outside the external ZIP.
+files. Run `python scripts/build-api-pack.py` after client documentation changes.
+The build checks permitted ZIP members, internal references, and blank
+exported authentication values.
 
 | Module under src/asx_data_feed | Responsibility |
 | --- | --- |
@@ -26,15 +28,21 @@ Requests use cached data. Snapshot requests record demand and queue missing
 coverage through at least the ten-year anniversary even for a shorter display
 range. The worker claims jobs with a 15-minute lease. Interrupted jobs become
 eligible again after expiry. Failures back off, and quota deferrals wait 15
-minutes. Session retries use a 45-minute interval and revisit older unresolved
+minutes. A quota-limited franking batch stops more franking claims for that
+worker cycle. Session retries use a 45-minute interval and revisit older unresolved
 days after 24 hours. Weekend handling uses weekdays, so holidays can temporarily
 show stale prices. Compare each instrument's as_of with the market session.
 
 Snapshot checks use one hour for past dividends, 24 hours for Quova, listings
-and splits, and 90 seconds for requested delayed quotes. Worker cadence and
-provider limits affect completion time. EODHD usage reserves 100 daily credits
-or 1,000 during backfill. Quova uses the greater of tracked monthly and rolling
-usage. Confirm the active plan after trial expiry at https://quova.io/.
+and splits, and 90 seconds for requested delayed quotes. EODHD reserves 100
+daily calls during regular work and 1,000 during backfill. Quova reserves the
+worst-case credit cost before each request and releases unused credits when
+an authoritative billed count is returned. A timed-out request keeps its
+reservation. The worker uses the greater of tracked monthly and rolling
+usage for its budget check. The production ceiling is 5,000 configured
+credits within the verified included allowance at closeout. Recheck the
+entitlement before raising that setting or after a billing-plan change.
+The default remains 2,000 for fresh installs.
 Provider and routing administration are at https://eodhd.com/ and
 https://dash.cloudflare.com/. Domain registration is managed in VentraIP VIPcontrol.
 
@@ -164,3 +172,20 @@ signed browser identity for its own audience. The loopback dashboard still works
 Confirm an unauthenticated visit prompts for login, an approved browser login
 returns the dashboard, and API service-token calls still work. To disable remote
 dashboard access, remove its audience setting and restart the API service.
+
+
+## Australian market reference maintenance
+
+The production closeout and remaining data limits are recorded in the
+[Australian market design](AUSTRALIAN-MARKET-DESIGN.md). Import the approved
+monthly classification snapshot and verified listing changes locally. Keep
+automation disabled unless the source agreement permits polling. A new
+evidence-backed corporate action is effective at its recorded date. Preserve
+existing archived bars when a listing becomes inactive.
+
+After an interrupted worker run, let the durable 15-minute lease expire
+before retrying an in-progress job. Inspect `/v1/refresh-status` and the
+worker logs for window limits and unresolved inputs. A completed archive
+job can legitimately have zero valid bars. A failed historical dividend
+lookup is retained for a later retry. Stored credits remain available
+through the API while fresh lookups wait.

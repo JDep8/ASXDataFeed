@@ -13,6 +13,7 @@ FRANKING_FIELDS = (
 
 
 def event_key(event):
+    """Return a comparable ex-date, currency, and declared cash amount."""
     day = event.get("ex_date") or event.get("date")
     currency = event.get("currency")
     try:
@@ -27,6 +28,7 @@ def event_key(event):
 
 
 def enriched_dividends(past, quova, today):
+    """Merge only unambiguous dividend matches and preserve unknown franking."""
     groups = {}
     for event in quova:
         key = event_key(event)

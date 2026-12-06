@@ -138,3 +138,19 @@ and [deListed corporate-action archive](https://www.delisted.com.au/capital-gain
 
 Existing subscriptions provide the live benchmark and archive inputs.
 The local reference workflow requires review time and adds no provider fees.
+
+## Production closeout for 6 December 2026
+
+| Area | Verified production result |
+| --- | --- |
+| Australian benchmarks | 31 tickers with full available daily histories. The authenticated service returned current stored closes for XAO, XFL, XJO, XJOAI and XKO. |
+| Prices and delisted archive | All 2,418 price-history jobs and 2,097 archive jobs finished. Across the archive, 2,087 ticker jobs contributed 5,421,981 valid daily bars. Ten returned no valid bars. A further 6,009 malformed price or split entries were recorded in the rejection audit. |
+| Listing identity | Imported 630 ticker changes and 260 name changes from dated records spanning 2018–2026. Four verified merger records and one verified removal are live. The GUD/AOV API check returned both dated ticker intervals. Older merger and removal coverage depends on confirmed evidence. |
+| Franking | Checked 4,508 stored tickers. Saved 7,712 credit values across 507 tickers. Explicitly unavailable results cover 1,366 tickers. Another 1,119 results remain deferred after repeated unresolved responses, including a final retry of the 18 active listings in that group. Unavailable fields remain null. |
+| LICs | The October 2026 snapshot provided 67 classifications. All 67 are visible through the inventory. Admission and conversion events can update classification between snapshots through the local reference importer. |
+
+The archive pass used the existing allowances. SQLite source checks use
+indexed ranges so the single-source constraint remains practical as history
+grows. Invalid rows are counted without discarding valid bars. The franking
+worker records confirmed billing, keeps unresolved jobs retryable, and
+stops claiming more franking jobs in a cycle when the shared quota is busy.

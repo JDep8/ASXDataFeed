@@ -93,6 +93,7 @@ class Warehouse:
             )
 
     def merge_quova_history(self, symbol, events, today, *, historical):
+        """Merge historical and rolling dividend results without erasing known fields."""
         from .dividends import event_key
 
         with self.database.connect() as conn:
@@ -131,6 +132,7 @@ class Warehouse:
             )
 
     def pending_dividend_enrichment(self, today):
+        """Select recently updated dividend payers for a credit lookup."""
         with self.database.connect() as conn:
             rows = conn.execute(
                 """
@@ -148,6 +150,7 @@ class Warehouse:
         return [row["symbol"] for row in rows]
 
     def unqueued_archive_symbols(self, symbols):
+        """Select a bounded batch of archive tickers without an existing history job."""
         with self.database.connect() as conn:
             return [
                 row["symbol"]
@@ -165,6 +168,7 @@ class Warehouse:
             ]
 
     def enqueue(self, kind: str, symbol: str, start: str = "") -> dict:
+        """Insert or refresh one durable job for a kind and ticker."""
         with self.database.connect() as conn:
             conn.execute(
                 """INSERT INTO sync_jobs(kind,symbol,start) VALUES (?,?,?)
@@ -185,6 +189,7 @@ class Warehouse:
     def claim(
         self, kind: str | None = None, *, exclude_kind: str | None = None
     ) -> dict | None:
+        """Lease one ready job and reclaim expired leases after worker interruption."""
         now = time.time()
         with self.database.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -259,6 +264,7 @@ class Warehouse:
     def reserve(
         self, provider: str, period: str, cost: int, budget: int, rpm: int
     ) -> str | None:
+        """Reserve shared request and credit allowance before contacting a feed."""
         now = time.time()
         reserved_day = None
         with self.database.connect() as conn:

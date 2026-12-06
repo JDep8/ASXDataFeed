@@ -54,7 +54,8 @@ coverage.
 `GET /v1/symbols/{symbol}/corporate-actions` returns `symbol` and `items`.
 Each event has a `kind`, `symbol`, and `effective_date`. A `rename` or
 `merger` can include a `successor`. Merger consideration fields such as
-`shares_per_share` may be present when available. `name_change` can indicate
+`shares_per_share` and `consideration_type` may be present when available.
+`name_change` can indicate
 a name update under the same ticker. `delisting` indicates an end to the
 listing. `review_candidates` and `inventory_review` are optional review
 metadata. Use `items` for verified events.
