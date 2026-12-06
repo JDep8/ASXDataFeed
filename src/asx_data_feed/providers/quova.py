@@ -38,8 +38,14 @@ def fetch_announced_dividends(
             payload = json.load(response)
     except HTTPError as exc:
         raise ProviderError(f"Quova returned HTTP {exc.code}") from None
-    except (URLError, TimeoutError, ValueError):
-        raise ProviderError("Quova request failed") from None
+    except TimeoutError:
+        raise ProviderError("Quova request timed out") from None
+    except URLError as exc:
+        raise ProviderError(
+            f"Quova connection failed ({type(exc.reason).__name__})"
+        ) from None
+    except ValueError:
+        raise ProviderError("Quova returned invalid JSON") from None
 
     credits = (payload.get("meta") or {}).get("credits")
     if usage is not None and type(credits) is int and credits >= 0:
