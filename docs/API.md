@@ -37,6 +37,9 @@ from the API. Do not treat a gateway error page as an API response body.
 
 ## Request conventions
 
+- The application applies no per-client request quota. If the gateway returns
+  HTTP `429`, back off and honor `Retry-After` when present. Background ingestion
+  has a separate budget.
 - Methods: `GET` only.
 - Successful API responses use JSON (`Content-Type: application/json`).
 - Shares use exchange-qualified codes such as `BHP.AU`. Benchmarks use

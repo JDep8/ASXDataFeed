@@ -154,3 +154,19 @@ indexed ranges so the single-source constraint remains practical as history
 grows. Invalid rows are counted without discarding valid bars. The franking
 worker records confirmed billing, keeps unresolved jobs retryable, and
 stops claiming more franking jobs in a cycle when the shared quota is busy.
+
+## Follow-up verification for 7 December 2026
+
+- Franking closed 3,411 of 4,509 ticker jobs. That includes 2,023 history
+  responses and 1,388 explicitly unavailable results. Of the 1,098 unresolved
+  tickers, 19 were active. Targeted retries recovered no additional credits.
+  Among 34,128 stored historical dividend records checked, 25,606 had a franked
+  percentage, 7,611 had a credit per share, and 6,490 had both.
+- The API returned the Allkem to Arcadium Lithium merger and the later Arcadium
+  delisting. The two verified events are replayable with
+  `asx-data-feed import-listing-reference reference/asx-listing-events-2026-12-07.json`.
+  Five recorded mergers have a share exchange ratio and four have an explicit
+  consideration type. Cash and mixed-deal coverage remains incomplete.
+- The ten archive tickers without valid bars remain gaps. Specialised benchmark
+  series beyond the supported set remain deferred pending verified full-history
+  coverage under existing rights at no additional cost.

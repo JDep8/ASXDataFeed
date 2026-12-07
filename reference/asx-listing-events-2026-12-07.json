@@ -1,0 +1,19 @@
+{
+  "events": [
+    {
+      "kind": "merger",
+      "symbol": "AKE.AU",
+      "successor": "LTM.AU",
+      "effective_date": "2024-01-04",
+      "shares_per_share": 1,
+      "consideration_type": "shares_or_cdis",
+      "source": "https://announcements.asx.com.au/asxpdf/20240105/pdf/05z5yv4wdk9blx.pdf"
+    },
+    {
+      "symbol": "LTM.AU",
+      "effective_date": "2025-03-17",
+      "kind": "delisting",
+      "source": "https://announcements.asx.com.au/asxpdf/20250317/pdf/06gphqvj84fr75.pdf"
+    }
+  ]
+}
