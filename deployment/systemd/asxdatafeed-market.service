@@ -1,0 +1,13 @@
+[Unit]
+Description=ASXDataFeed daily market ingestion
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vc/asxdatafeed
+ExecStart=/usr/bin/docker compose --profile jobs run --rm --no-deps worker sync-market
+TimeoutStartSec=3h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

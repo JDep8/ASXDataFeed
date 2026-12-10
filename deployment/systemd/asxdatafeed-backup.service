@@ -1,0 +1,13 @@
+[Unit]
+Description=Create a verified ASXDataFeed SQLite backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/vc/asxdatafeed
+ExecStart=/usr/bin/docker compose --profile jobs run --rm --no-deps worker backup
+TimeoutStartSec=2h
+Nice=15
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run ASXDataFeed market worker every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=asxdatafeed-worker.service
+
+[Install]
+WantedBy=timers.target

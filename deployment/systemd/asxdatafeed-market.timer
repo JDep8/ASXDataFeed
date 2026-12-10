@@ -1,0 +1,11 @@
+[Unit]
+Description=Run ASXDataFeed daily market ingestion at 16:30 Sydney time
+
+[Timer]
+OnCalendar=*-*-* 16:30:00 Australia/Sydney
+Persistent=true
+AccuracySec=1min
+Unit=asxdatafeed-market.service
+
+[Install]
+WantedBy=timers.target
