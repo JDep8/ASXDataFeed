@@ -1,17 +1,29 @@
 # DailyBars ASX Data Feed
 
-FastAPI and SQLite service for ASX prices, reference prices, dividends, and ingestion status.
+FastAPI and SQLite service for ASX market data, company and fund reference
+information, dividends, financials, enrichment, and ingestion status.
 
-| Resource | Location |
-| --- | --- |
-| API base URL | https://api.dailybars.com.au |
-| Operations dashboard on HOMESERVER | http://127.0.0.1:8000/dashboard |
-| Local Swagger UI | http://127.0.0.1:8000/docs |
-| Integration | [API contract](docs/API.md) and [client workflows](docs/API-USE-CASES.md) |
-| Download pack | [Technical API and Postman ZIP](dist/DailyBars-Technical-API-Pack.zip) |
-| Setup, monitoring and recovery | [Windows runbook](docs/OPERATIONS.md) |
-| Market data implementation | [Australian market design](docs/AUSTRALIAN-MARKET-DESIGN.md) |
-| Example requests | [Postman suites](postman/README.md) |
-| Data sources and completion checklist | [Source checklist](docs/DATA_SOURCES_CHECKLIST.md) |
+## Production service
 
-The external API uses Cloudflare Access service authentication. Remote dashboard access can be enabled with a dedicated Cloudflare Access browser policy.
+- API: <https://api.dailybars.com.au>
+- Dashboard: <https://api.dailybars.com.au/dashboard>
+- OpenAPI: <https://api.dailybars.com.au/docs>
+- Production host: `VC-PROD-01` (`51.161.179.16`)
+- Application path on the server: `/opt/vc/asxdatafeed`
+- Access: Cloudflare Access Service Auth. External requests use the Client ID
+  and Client Secret headers stored as local Postman variables.
+
+## Technical references
+
+- [API contract](docs/API.md)
+- [Field dictionary](docs/API-FIELDS.md)
+- [Client workflows](docs/API-USE-CASES.md)
+- [Postman collection guide](postman/README.external.md)
+- [Server operations and recovery](docs/OPERATIONS.md)
+- [Deployment and maintenance](deployment/DEPLOYMENT.md)
+- [Technical API and Postman ZIP](dist/DailyBars-Technical-API-Pack.zip)
+- [Market data design](docs/AUSTRALIAN-MARKET-DESIGN.md)
+- [Integration checklist](docs/DATA_SOURCES_CHECKLIST.md)
+
+The service is read-only to API consumers. Ingestion and enrichment jobs write
+to the server's SQLite database on the configured schedule.

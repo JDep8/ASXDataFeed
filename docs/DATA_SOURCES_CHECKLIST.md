@@ -79,7 +79,7 @@ bars. Use `/v1/refresh-status` for current storage and coverage counts and
 `first_date` and `last_date` for a single instrument. Archived instruments
 remain queryable, including when no date-backed successor is known.
 
-The Windows market worker queues missing ten-year history during the daily
+The production market worker queues missing ten-year history during the daily
 23:00–23:54 UTC window, prioritizes requested symbols, and reserves EODHD
 daily quota. Whole-market daily close ingestion is scheduled for 16:30 Sydney
 time; if EODHD has not published the close at that moment, later worker cycles

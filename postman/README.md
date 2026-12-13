@@ -1,15 +1,26 @@
-# DailyBars Postman suites
+# DailyBars Postman collection
 
-## External HTTPS
+Import [DailyBars.external.postman_collection.json](DailyBars.external.postman_collection.json)
+and [DailyBars.external.postman_environment.json](DailyBars.external.postman_environment.json).
+Select **DailyBars External**. The environment uses the production HTTPS base
+URL and has local-only values for the Cloudflare Access Client ID and Client
+Secret. Those are the only credentials sent by the external collection; do not
+add a provider key or bearer token.
 
-Import [external collection](DailyBars.external.postman_collection.json) and [external environment](DailyBars.external.postman_environment.json). Select **DailyBars External**. The HTTPS base URL is prefilled. Fill cfAccessClientId and cfAccessClientSecret in the environment's local values. The collection sends only those two credentials. It includes **Symbol snapshot**, **Company financials**, and **Research and enrichment** examples, plus operational and bounded-history requests. A `200` can contain pending or unavailable research sections; inspect each section's status.
+## Verify access
 
-## Local live API
+Run **Health**, then **Symbol snapshot**. Health should return HTTP 200. The
+symbol response should return HTTP 200 with JSON. Continue with **Company
+financials**, **Research and enrichment**, **Bounded daily history**,
+**Symbol inventory**, and **Refresh status**. A successful response may contain
+sections marked `pending`, `stale`, `unavailable`, or `not_configured`; inspect
+the status fields for each section. **Missing symbol** intentionally expects
+HTTP 404.
 
-On HOMESERVER import the [local collection](DailyBars.local.postman_collection.json) and [local environment](DailyBars.local.postman_environment.json). Select **DailyBars Local** and set apiToken to ASX_API_TOKEN in the local environment. The collections include price, history, refresh-status and missing-symbol examples.
+Set the Access credentials in Postman's local values only. Keep them out of the
+shared collection and environment exports. Do not add the provider credentials
+to API requests; those stay in the service configuration.
 
-## Synthetic regression
-
-The [original collection](ASXDataFeed.postman_collection.json) and [synthetic environment](ASXDataFeed.local.postman_environment.json) check listing ages and a missing ticker. Run seed-demo and serve with a separate simulated database/port. Point its environment at that simulated server.
-
-[API and status guide](../docs/API.md)
+See [the API contract](../docs/API.md), [field dictionary](../docs/API-FIELDS.md),
+and [client workflows](../docs/API-USE-CASES.md) for request and response
+details.
