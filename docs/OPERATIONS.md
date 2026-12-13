@@ -51,8 +51,12 @@ source of truth.
   - `asxdatafeed-market.timer`: daily at 16:30 Australia/Sydney.
   - `asxdatafeed-backup.timer`: Sunday at 05:00 Australia/Sydney.
 - Timer jobs use the same database and are configured as one-shot services to
-  avoid overlapping copies. The worker's initial run succeeded. The first
-  scheduled daily ingestion run and public data-freshness check are pending.
+  avoid overlapping copies. The first scheduled daily ingestion run completed
+  successfully on 2026-12-13 at 16:30 AEDT. During the final database cutover,
+  two worker runs briefly failed while the database file was being promoted;
+  the scheduled run at 16:57 AEDT succeeded after promotion completed. The
+  service result now reports success. Continue checking the worker timer and
+  logs after future deployments.
 
 ## Verification record
 
@@ -62,6 +66,9 @@ source of truth.
 - After database promotion, `/health`, `/v1/symbols`, `/v1/prices/BHP.AU/latest`,
   bounded history, corporate actions, `/v1/returns/BHP.AU`, and
   `/v1/refresh-status` each returned HTTP 200 through the VPS API.
+- The API container is healthy and returns HTTP 200 on its loopback health
+  check. Cloudflared, Docker, and the scheduled market ingestion are active or
+  enabled as expected; the worker's latest scheduled one-shot run succeeded.
 - The authenticated public Postman request still needs a successful HTTP 200
   check. Do not treat Cloudflare error 1010 from a scripted health request as
   an API result; Cloudflare returned it before the API authentication path was
