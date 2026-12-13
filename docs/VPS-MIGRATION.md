@@ -23,58 +23,35 @@ public service until the approved cutover is completed.
 - Commit `075a91f` was cloned to `/opt/vc/asxdatafeed`. The production `.env`
   was transferred over verified SSH and has mode `0600`; its values were not
   printed or recorded. Required setting presence checks passed.
-- A fresh SQLite online snapshot was created on 13 December and transferred.
-  It is 1,883,017,216 bytes, with 10,177,051 EOD rows and 4,548 symbol rows.
-  The VPS SHA-256 matched the local manifest; snapshot restore integrity and
-  table counts passed. The Windows source database was not changed by the
-  snapshot.
-- After approval for cutover, a newer online snapshot was made from the live
-  Windows database and staged separately on the VPS. It is 1,883,017,216 bytes,
-  with 10,177,051 EOD rows and 4,548 symbol rows. Its SHA-256 is
-  `694c64f896f6bdb16c5a8613052ec975eac0ed318252a8e455d045980ea7e6e0`; local
-  and VPS hashes match. The manifest reports `quick_check=ok`; restoring to a
-  second filename on the VPS also verified the hash, row counts, and integrity.
-  A temporary API container using that restored copy returned HTTP 200 for
-  health, symbols, latest price, history, corporate actions, returns, and
-  refresh status. The temporary container was removed. The live VPS database
-  has not been replaced yet.
-- A compressed copy of that verified snapshot and both manifests was uploaded
-  to the user's existing Google Drive root in four chunks, each below the
-  connector's 100 MiB limit. Drive metadata confirms all six files are private
-  and unshared. Google-managed encryption at rest and HTTPS transfer apply;
-  client-side encryption and an unattended VPS-to-Drive backup job are not
-  configured. The upload is an initial recovery copy, not a recurring backup.
-- The Windows source database changed again after the staged snapshot (last write
-  observed at 14:23 Australia/Sydney). The staged copy is a verified recovery
-  point, not the final cutover database. A fresh snapshot must be made after
-  Windows writes are paused.
-- The Linux image built on the VPS and `docker compose config --quiet` passed.
-  The API container runs as UID 10001 with bounded CPU and memory, rotating
-  logs, a passing health check, persistent SQLite data, and host binding
-  `127.0.0.1:8000` only.
-- Private API checks returned HTTP 200 for health, symbols, latest price,
-  history, corporate actions, returns, and refresh status. `BHP.AU` returned
-  available 3-, 5-, and 10-year periods, a latest close, and a symbol update
-  time. The local-only dashboard rendered HTTP 200. The application's on-host
-  SQLite backup completed with integrity verification.
-- The systemd unit files passed `systemd-analyze verify`; daily and weekly
-  calendar expressions resolve to 16:30 and Sunday 05:00 Australia/Sydney.
-  No ASX systemd timers are installed or active yet.
-- The VPS API is private validation only. No ingestion worker/timer, Cloudflare
-  connector, tunnel route, DNS, firewall, or public API access was enabled.
-  Windows remains the current public service and database writer.
-- A private one-time recovery copy now exists in Google Drive, but restore from
-  Drive has not been drilled and scheduled off-server backups are not configured.
-  The Drive connector has a 100 MiB per-file upload cap; the archived snapshot
-  is therefore stored as four ordered parts. See the uploaded `*.parts.json`
-  manifest for names, sizes, and SHA-256 checksums.
-- `cloudflared` 2026.12.0 is installed on the VPS, but no systemd service or
-  connector is registered there. The Windows Cloudflared and API services are
-  still Running/Automatic. No Cloudflare account configuration was changed.
-- Attempting to pause the Windows API from the current non-elevated PowerShell
-  was denied by Windows. The service was not stopped or changed; it remains
-  Running/Automatic and the public endpoint remains on the Windows host. An
-  administrator must perform the short write-pause before the final snapshot.
+- With Windows writes paused, the final SQLite snapshot was created and
+  transferred. It is 1,883,017,216 bytes, with 10,177,051 EOD rows and 4,548
+  symbol rows. SHA-256
+  `fd0497ba309c920778b30ebd483e9b4bbb22d04e6673aef413774e6518a159e0` matches
+  on Windows and the VPS. The manifest integrity check passed; restore to a
+  fresh VPS path also verified its hash, row counts, and integrity. The prior
+  VPS database remains at `data/asx_real-precutover-20261213.db` for rollback.
+- The final database is active on the VPS. Seven authenticated routes returned
+  HTTP 200 after promotion. The API container runs as UID 10001 with bounded
+  CPU/memory, a passing health check, rotating logs, and host binding
+  `127.0.0.1:8000` only. The dashboard was verified locally; no public port was
+  opened.
+- A verified on-host backup of the promoted database completed as
+  `data/backups/asx_real-20261213-160814.db`. The final snapshot archive and
+  checksum manifests were uploaded to Google Drive in four parts. Drive
+  confirms the files are private and unshared. Google-managed encryption at
+  rest and HTTPS transfer apply; client-side encryption, scheduled Drive
+  uploads, retention, and a Drive restore drill are not configured.
+- The worker, daily ingestion, and weekly backup systemd timers are installed
+  and enabled. The worker's first run completed successfully. Daily ingestion
+  is scheduled for 16:30 Australia/Sydney; verified backup is scheduled Sunday
+  at 05:00. The backup timer is active.
+- The Windows API service is Stopped/Manual and the Windows Cloudflared service
+  remains Running/Automatic. The VPS has cloudflared 2026.12.0 installed but no
+  tunnel service/connector. Until the VPS connector is installed and healthy,
+  the public hostname still targets the stopped Windows API and is expected to
+  be unavailable.
+- DNS, tunnel routes, Access policy, and firewall configuration were not
+  changed. Public Postman/Access checks and VPS reboot recovery remain pending.
 
 ## Backlog
 
@@ -83,14 +60,14 @@ public service until the approved cutover is completed.
 | [x] | Review repository, provider/configuration boundaries, Windows services and task scripts. | Linux packaging preserves the API and job commands. |
 | [x] | Record passing test runs and inspect the production database without reading `.env`. | 32 tests pass; database size and snapshot facts recorded above. |
 | [x] | Add a non-root Linux container image and loopback-only Compose deployment. | Image builds; Compose validates; API is healthy on loopback with resource limits. |
-| [~] | Replace Windows scheduled tasks with Linux systemd timers for worker, daily market sync and verified backup. | Units and Sydney schedules validate; they remain inactive until cutover to prevent duplicate writers. |
+| [x] | Replace Windows scheduled tasks with Linux systemd timers for worker, daily market sync and verified backup. | Timers are enabled; worker first run succeeded; daily ingestion and backup are scheduled in Sydney time. |
 | [x] | Create a consistent migration snapshot and no-overwrite restore procedure. | VPS snapshot hash, restore integrity, and row counts match the local manifest; Windows source remains unchanged. |
 | [x] | Configure production environment variables on the VPS without putting values in Git or chat. | Required setting presence checked; `.env` is mode `0600`; no values are documented. |
 | [~] | Deploy privately and validate API, dashboard, data, authentication, schedules, and history. | Core routes, dashboard, and bearer auth pass; Cloudflare Access, enrichment refreshes, and full Postman run remain for cutover validation. |
 | [~] | Complete backup retention and off-server recovery using an existing destination. | A private, one-time Drive snapshot is uploaded; client-side encryption, scheduled uploads, retention, and a Drive restore drill remain outstanding. |
-| [~] | Prepare controlled Cloudflare Tunnel cutover and rollback. | User approved cutover. VPS connector installation and single-writer transfer remain outstanding; Windows is still serving production. |
+| [~] | Prepare controlled Cloudflare Tunnel cutover and rollback. | User approved; VPS data and jobs are live. The VPS connector must be installed and verified before stopping the Windows tunnel connector. |
 | [ ] | Complete cutover, monitor, and verify unattended reboot recovery. | Public API, Access, dashboard, scheduled jobs, freshness, backups, and rollback are verified. |
-| [ ] | Decommission Windows production only after separate approval. | No Windows production or tunnel service is stopped before cutover acceptance. |
+| [~] | Retire Windows production after VPS cutover acceptance. | Windows API is Stopped/Manual; keep it available for rollback until public checks pass. |
 
 ## Deployment constraints
 
@@ -112,18 +89,18 @@ public service until the approved cutover is completed.
 
 1. Configure recurring off-server backup delivery and perform a Drive
    restore drill. No new purchase is authorized.
-2. Run the Windows write-pause and final snapshot from an elevated PowerShell.
-   Do not promote the staged 14:10 snapshot to the live VPS database.
-3. For tunnel cutover, the operator must install the tunnel connector on the VPS
-   from Cloudflare's dashboard without exposing the token in chat. The Windows
-   connector stays active until the VPS API, data, jobs, and replacement
-   connector are ready for a single-writer switch.
+2. Stop the Windows Cloudflared connector immediately before starting the VPS
+   connector, so the tunnel does not split requests across hosts. Install the
+   VPS connector from Cloudflare's Linux 64-bit page without exposing its token
+   in chat. Verify the VPS replica becomes Healthy.
+3. Run the public Postman/Access checks, inspect dashboard and data freshness,
+   then verify backup and reboot recovery.
 
 ## Approval gates
 
-Cutover was explicitly approved in this conversation. Keep the Windows API and
-connector available until the staged VPS database and connector are ready; stop
-Windows writers before starting VPS ingestion. Do not delete rollback copies,
-add firewall exposure, or incur cost. Windows remains the authoritative
-production database until the new public endpoint and its access policy pass
-verification.
+Cutover was explicitly approved in this conversation. The final database is
+promoted and Linux jobs are enabled. The Windows API is stopped/Manual; keep its
+database and service configuration for rollback until the new public endpoint
+and Access policy pass verification. The Windows tunnel remains running only
+until the VPS connector is ready to start. Do not delete rollback copies, add
+firewall exposure, or incur cost.
