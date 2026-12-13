@@ -42,6 +42,9 @@ source of truth.
   integrity checks: `fd0497ba309c920778b30ebd483e9b4bbb22d04e6673aef413774e6518a159e0`,
   10,177,051 end-of-day price rows, and 4,548 symbol rows. The entire SQLite
   database was transferred; it was not sampled or down-converted.
+- The active database currently passes `PRAGMA quick_check=ok`; it contains
+  10,177,051 end-of-day rows across 4,548 symbols, with stored dates from
+  1958-01-31 through 2026-12-11.
 - Linux systemd timers are enabled:
   - `asxdatafeed-worker.timer`: first run two minutes after boot, then every
     five minutes after the prior run completes.
@@ -50,6 +53,19 @@ source of truth.
 - Timer jobs use the same database and are configured as one-shot services to
   avoid overlapping copies. The worker's initial run succeeded. The first
   scheduled daily ingestion run and public data-freshness check are pending.
+
+## Verification record
+
+- Repository tests: 32 passed. One Starlette/httpx deprecation warning was
+  emitted by the installed test stack.
+- Ruff: all checks passed.
+- After database promotion, `/health`, `/v1/symbols`, `/v1/prices/BHP.AU/latest`,
+  bounded history, corporate actions, `/v1/returns/BHP.AU`, and
+  `/v1/refresh-status` each returned HTTP 200 through the VPS API.
+- The authenticated public Postman request still needs a successful HTTP 200
+  check. Do not treat Cloudflare error 1010 from a scripted health request as
+  an API result; Cloudflare returned it before the API authentication path was
+  verified.
 
 ## Health checks
 
