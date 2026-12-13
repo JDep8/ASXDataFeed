@@ -64,13 +64,23 @@ source of truth.
 - The API container is healthy and returns HTTP 200 on its loopback health
   check. Cloudflared, Docker, and the scheduled market ingestion are active or
   enabled as expected; the worker's latest scheduled one-shot run succeeded.
-- The authenticated public Postman request still needs a successful HTTP 200
-  check. Do not treat Cloudflare error 1010 from a scripted health request as
-  an API result; Cloudflare returned it before the API authentication path was
-  verified.
+- A full VPS reboot was verified on 2026-12-13 at 17:17 AEDT. Docker,
+  Cloudflared, the ASXDataFeed API, ClipEngine, Redis, and PostgreSQL returned
+  automatically. All five containers were healthy; the API returned HTTP 200,
+  SQLite `quick_check` passed with the same 10,177,051 price rows, and the
+  worker's first post-boot run succeeded at 17:19 AEDT.
+- The public Postman request `GET /v1/returns/BHP.AU` returned HTTP 200 over
+  verified HTTPS on 2026-12-13. Do not treat Cloudflare error 1010 from a
+  scripted health request as an API result; it was returned before the API
+  authentication path was reached.
 - A public unauthenticated HTTPS request on 2026-12-13 verified DNS, TLS
   certificate validation, and Cloudflare Access enforcement by returning
-  HTTP 403. This does not verify an authenticated API response.
+  HTTP 403, confirming the Access gate blocks unauthenticated requests.
+- Quova enrichment is connected, but the queue currently has 20 failed recent
+  dividend jobs and 1,096 failed historical dividend jobs. A one-symbol check
+  for `1AG.AU` returned `data_failed` with zero credits used. Quova defines
+  `data_failed` as a per-instrument source failure to retry later; this is a
+  missing enrichment result for those symbols, not missing price history.
 
 ## Health checks
 
