@@ -1,97 +1,93 @@
 # ASXDataFeed VPS migration backlog
 
-This is the resumable checklist for moving the existing production service
-from Windows to a private Linux deployment. It deliberately contains no server
-address, hostname, private-key material, credentials, database data, or tunnel
-token. The public production route and current Windows instance remain the
-source of truth until an approved cutover.
+This is the resumable checklist for moving the current Windows production
+service to a private Linux deployment. It contains no host address, credentials,
+private-key material, database, or tunnel token. Windows remains the production
+writer and public service until a separately approved cutover.
 
-## Current discovery record — 10 December 2026
+## Current migration record — 13 December 2026
 
-- Repository checked out on `main` at `bec70ae`; worktree was clean.
-- Baseline Python suite: 28 tests passed. One Starlette/httpx deprecation
-  warning was reported by the installed test stack.
-- The application is Python 3.11+ / FastAPI with a SQLite database, a
-  `serve` command, `sync-worker`, `sync-market`, and verified `backup` CLI
-  commands. `pyproject.toml` lists the runtime dependencies.
-- The Windows production database `data/asx_real.db` is approximately
-  1.75 GiB. The live database has SQLite sidecar files; a filesystem copy of
-  the live `.db` must not be used for migration. Use SQLite's online backup
-  API and verify the resulting snapshot before transfer.
-- The Windows production API and Cloudflare connector were observed running
-  with Automatic startup. Existing task definitions are managed by the
-  PowerShell scripts in `scripts/`; current task details are not readable from
-  the non-elevated review session.
-- The Windows `.env` exists and is ignored by Git. Its contents were not read.
-- Added a Linux container image, loopback-only Compose configuration, bounded
-  resource controls, health check, rotating container logs, systemd job timers,
-  deployment/recovery runbook, and no-overwrite SQLite snapshot/restore tools.
-- A consistent online snapshot was created without changing the source DB:
-  1,880,780,800 bytes, 10,167,403 EOD rows, 4,548 symbol rows, and
-  `PRAGMA quick_check=ok`. SHA-256 and all table counts are in the ignored local
-  migration manifest, not this tracked document.
-- Post-change Python suite: 32 tests passed. Ruff passed on the new snapshot
-  tool and test. The Compose YAML parses locally. Docker is not installed on
-  this workstation, so an image build and Docker's own Compose validation remain
-  pending on the VPS.
-- The user brief reports an Ubuntu 24.04 VPS with Docker, Compose, Python,
-  Cloudflared, PostgreSQL, Redis, and available resources. These details have
-  not yet been independently verified over SSH. PostgreSQL and Redis are
-  reserved for another application and must not be changed.
-- SSH access is blocked: the named private-key file was not found in the
-  Windows user's `.ssh` directory and the SSH agent has no identities. An
-  unauthenticated SSH handshake was attempted; no shell command ran on the VPS.
-  The server host-key fingerprint also needs independent confirmation before
-  sending the database or environment file.
-- No VPS files, containers, firewall rules, PostgreSQL, Redis, Cloudflare
-  tunnel, or production services were changed.
+- Deployment code is on `main` at `075a91f`. The Python suite passes 32 tests;
+  the installed test stack reports one Starlette/httpx deprecation warning.
+- The application is Python 3.11+ / FastAPI with SQLite and CLI commands for
+  serving, ingestion, market refresh, and verified backups.
+- Read-only VPS discovery verified Ubuntu 24.04, Australia/Sydney timezone,
+  Docker Engine 29.10.1, Compose 5.8.1, six CPUs, 11 GiB RAM, and 78 GiB free
+  storage. Docker is enabled at boot. Port 8000 was free before deployment.
+- The user verified the VPS ED25519 host fingerprint from the OVH KVM console.
+  SSH key authentication works through Windows OpenSSH Agent. No private-key
+  contents or passphrase are in this repository.
+- PostgreSQL, Redis, and both ClipEngine containers were healthy before
+  deployment and were not changed. Their existing loopback ports remain as
+  configured.
+- Commit `075a91f` was cloned to `/opt/vc/asxdatafeed`. The production `.env`
+  was transferred over verified SSH and has mode `0600`; its values were not
+  printed or recorded. Required setting presence checks passed.
+- A fresh SQLite online snapshot was created on 13 December and transferred.
+  It is 1,883,017,216 bytes, with 10,177,051 EOD rows and 4,548 symbol rows.
+  The VPS SHA-256 matched the local manifest; snapshot restore integrity and
+  table counts passed. The Windows source database was not changed by the
+  snapshot.
+- The Linux image built on the VPS and `docker compose config --quiet` passed.
+  The API container runs as UID 10001 with bounded CPU and memory, rotating
+  logs, a passing health check, persistent SQLite data, and host binding
+  `127.0.0.1:8000` only.
+- Private API checks returned HTTP 200 for health, symbols, latest price,
+  history, corporate actions, returns, and refresh status. `BHP.AU` returned
+  available 3-, 5-, and 10-year periods, a latest close, and a symbol update
+  time. The local-only dashboard rendered HTTP 200. The application's on-host
+  SQLite backup completed with integrity verification.
+- The systemd unit files passed `systemd-analyze verify`; daily and weekly
+  calendar expressions resolve to 16:30 and Sunday 05:00 Australia/Sydney.
+  No ASX systemd timers are installed or active yet.
+- The VPS API is private validation only. No ingestion worker/timer, Cloudflare
+  connector, tunnel route, DNS, firewall, or public API access was enabled.
+  Windows remains the production writer and current public service.
+- An off-server backup destination has not been selected, so disaster recovery
+  is incomplete. The verified backup currently resides on the VPS only.
 
 ## Backlog
 
 | Status | Work item | Acceptance check |
 | --- | --- | --- |
-| [x] | Review repository, provider/configuration boundaries, Windows services and task scripts. | Linux packaging plan preserves the API and job commands. |
-| [x] | Record a passing baseline test run and inspect the production database size without reading `.env`. | 28 tests pass; database size and source location recorded above. |
-| [~] | Add a non-root Linux container image and loopback-only Compose deployment. | Files are implemented and YAML-parsed locally; image build and `docker compose config` need Docker on the VPS. |
-| [~] | Replace Windows scheduled tasks with Linux systemd timers for the worker, daily market sync and verified database backup. | Timer/service definitions are implemented; systemd schedule validation and runtime checks need Ubuntu. |
-| [x] | Create a consistent, integrity-checked migration snapshot and a non-overwriting restore procedure. | Production snapshot integrity, SHA-256, and table counts recorded in its local ignored manifest; original remains unchanged. |
-| [ ] | Configure production environment variables on the VPS without placing values in Git or chat. | Required integrations/authentication validate; secret file has restrictive permissions. |
-| [ ] | Deploy privately and validate API, dashboard, symbols, prices, financials, research, authentication, schedules and historical coverage. | Tests and approved Postman checks pass against loopback; Windows stays live and authoritative. |
-| [ ] | Complete backup retention and off-server recovery using an existing, approved destination. | A backup can be restored off-host; no paid storage or subscription is added. |
-| [ ] | Prepare controlled Cloudflare Tunnel cutover and rollback steps. | A single production database is served at a time; no DNS/firewall port exposure is added. |
-| [ ] | Obtain explicit approval, cut over, monitor, and verify unattended reboot recovery. | Public API, Access, dashboard, scheduled jobs, data freshness and rollback are verified. |
-| [ ] | Decommission Windows production only after separate approval. | No production or tunnel service is stopped before cutover acceptance. |
+| [x] | Review repository, provider/configuration boundaries, Windows services and task scripts. | Linux packaging preserves the API and job commands. |
+| [x] | Record passing test runs and inspect the production database without reading `.env`. | 32 tests pass; database size and snapshot facts recorded above. |
+| [x] | Add a non-root Linux container image and loopback-only Compose deployment. | Image builds; Compose validates; API is healthy on loopback with resource limits. |
+| [~] | Replace Windows scheduled tasks with Linux systemd timers for worker, daily market sync and verified backup. | Units and Sydney schedules validate; they remain inactive until cutover to prevent duplicate writers. |
+| [x] | Create a consistent migration snapshot and no-overwrite restore procedure. | VPS snapshot hash, restore integrity, and row counts match the local manifest; Windows source remains unchanged. |
+| [x] | Configure production environment variables on the VPS without putting values in Git or chat. | Required setting presence checked; `.env` is mode `0600`; no values are documented. |
+| [~] | Deploy privately and validate API, dashboard, data, authentication, schedules, and history. | Core routes, dashboard, and bearer auth pass; Cloudflare Access, enrichment refreshes, and full Postman run remain for cutover validation. |
+| [~] | Complete backup retention and off-server recovery using an existing destination. | On-host verified backup passes; an existing off-server destination and restore drill remain outstanding. |
+| [~] | Prepare controlled Cloudflare Tunnel cutover and rollback. | Rollback steps are documented; cutover awaits explicit approval and single-writer transfer. |
+| [ ] | Obtain approval, cut over, monitor, and verify unattended reboot recovery. | Public API, Access, dashboard, scheduled jobs, freshness, backups, and rollback are verified. |
+| [ ] | Decommission Windows production only after separate approval. | No Windows production or tunnel service is stopped before cutover acceptance. |
 
 ## Deployment constraints
 
-- Intended application root: `/opt/vc/asxdatafeed`.
+- Application root: `/opt/vc/asxdatafeed`.
 - Persist the production SQLite database and backups outside the container.
-- Bind the API to host loopback only. The firewall remains SSH-only; do not add
-  public API ports or router forwarding.
-- Keep the application resource envelope near 0.5 vCPU and 0.5 GiB RAM initially;
-  verify peak use while the API and one job run together before tightening it.
-- The managed worker, daily ingestion, and backup must share one database file
-  and must not overlap themselves. Scheduled work must be restartable and
-  quota-aware.
-- Preserve Cloudflare Access and the current public API contract. Do not start a
-  second connector against a different production database.
-- Never include `.env`, database files, backups, logs, service tokens, SSH keys,
-  or downloaded licensed data in Git, Postman exports, or generated API packs.
+- Bind the API to host loopback only. Do not add public firewall ports or router
+  forwarding.
+- Initial application budget is 0.5 CPU and 512 MiB memory. Observe peak use
+  while the API and one job run together before tightening limits.
+- Worker, daily ingestion, and backup jobs must use the same database and avoid
+  overlap. Scheduled jobs must be restartable and quota-aware.
+- Preserve Cloudflare Access and the public API contract. Do not start a second
+  connector against a different production database.
+- Never put `.env`, database files, backups, logs, service tokens, SSH keys, or
+  licensed data in Git, Postman exports, or generated API packs.
 - No extra infrastructure or subscription purchase is authorized.
 
-## Required user input before remote deployment
+## Outstanding user input
 
-1. Restore the existing SSH private key at the expected local path or tell the
-   operator its filesystem path. Do not paste or upload the private key into
-   chat.
-2. Independently verify the VPS host-key fingerprint from the provider console
-   before authenticating or transferring production files.
-3. Select an existing off-server backup destination. No destination or
-   additional storage service has been configured.
+1. Select an existing off-server backup destination. No destination or
+   additional storage service has been configured or purchased.
+2. Give explicit approval before production cutover, Windows writer shutdown,
+   Cloudflare connector/route changes, or unattended reboot testing.
 
 ## Approval gates
 
 Explicit approval is required before stopping the Windows API/worker, switching
-the production Cloudflare Tunnel route or connector, deleting any data, adding
-firewall exposure, or incurring cost. Until cutover is approved, Windows remains
-the only production writer and the production database of record.
+the production Cloudflare Tunnel route or connector, deleting data, adding
+firewall exposure, or incurring cost. Windows remains the production database
+of record until cutover is approved and verified.
