@@ -45,13 +45,16 @@ public service until the approved cutover is completed.
   and enabled. The worker's first run completed successfully. Daily ingestion
   is scheduled for 16:30 Australia/Sydney; verified backup is scheduled Sunday
   at 05:00. The backup timer is active.
-- The Windows API service is Stopped/Manual and the Windows Cloudflared service
-  remains Running/Automatic. The VPS has cloudflared 2026.12.0 installed but no
-  tunnel service/connector. Until the VPS connector is installed and healthy,
-  the public hostname still targets the stopped Windows API and is expected to
-  be unavailable.
-- DNS, tunnel routes, Access policy, and firewall configuration were not
-  changed. Public Postman/Access checks and VPS reboot recovery remain pending.
+- The Windows API and Cloudflared services are both Stopped/Manual. The VPS
+  Cloudflared 2026.12.0 systemd service is active, enabled at boot, and logs
+  registered tunnel connections. Docker and all three ASXDataFeed timers are
+  enabled at boot. No DNS, tunnel route, Access policy, or firewall settings
+  were changed during the connector move.
+- A direct unauthenticated Python request to the public health URL returned
+  Cloudflare HTTP 403 / error 1010. That error identifies a browser-signature
+  block for that automated client; it does not verify the API's authenticated
+  response. A Postman request using the saved Access credentials is still
+  required. Public Postman verification and VPS reboot recovery are pending.
 
 ## Backlog
 
@@ -63,9 +66,9 @@ public service until the approved cutover is completed.
 | [x] | Replace Windows scheduled tasks with Linux systemd timers for worker, daily market sync and verified backup. | Timers are enabled; worker first run succeeded; daily ingestion and backup are scheduled in Sydney time. |
 | [x] | Create a consistent migration snapshot and no-overwrite restore procedure. | VPS snapshot hash, restore integrity, and row counts match the local manifest; Windows source remains unchanged. |
 | [x] | Configure production environment variables on the VPS without putting values in Git or chat. | Required setting presence checked; `.env` is mode `0600`; no values are documented. |
-| [~] | Deploy privately and validate API, dashboard, data, authentication, schedules, and history. | Core routes, dashboard, and bearer auth pass; Cloudflare Access, enrichment refreshes, and full Postman run remain for cutover validation. |
+| [~] | Deploy and validate API, dashboard, data, authentication, schedules, and history. | VPS API routes and bearer auth pass; public authenticated Postman result and reboot recovery remain pending. |
 | [~] | Complete backup retention and off-server recovery using an existing destination. | A private, one-time Drive snapshot is uploaded; client-side encryption, scheduled uploads, retention, and a Drive restore drill remain outstanding. |
-| [~] | Prepare controlled Cloudflare Tunnel cutover and rollback. | User approved; VPS data and jobs are live. The VPS connector must be installed and verified before stopping the Windows tunnel connector. |
+| [x] | Move the Cloudflare Tunnel connector to the VPS. | VPS service is active/enabled and logs registered connections; Windows connector is stopped. Public authenticated API check remains pending. |
 | [ ] | Complete cutover, monitor, and verify unattended reboot recovery. | Public API, Access, dashboard, scheduled jobs, freshness, backups, and rollback are verified. |
 | [~] | Retire Windows production after VPS cutover acceptance. | Windows API is Stopped/Manual; keep it available for rollback until public checks pass. |
 
@@ -89,18 +92,15 @@ public service until the approved cutover is completed.
 
 1. Configure recurring off-server backup delivery and perform a Drive
    restore drill. No new purchase is authorized.
-2. Stop the Windows Cloudflared connector immediately before starting the VPS
-   connector, so the tunnel does not split requests across hosts. Install the
-   VPS connector from Cloudflare's Linux 64-bit page without exposing its token
-   in chat. Verify the VPS replica becomes Healthy.
-3. Run the public Postman/Access checks, inspect dashboard and data freshness,
-   then verify backup and reboot recovery.
+2. Run the public Postman request using the saved Access credentials and verify
+   the authenticated API response. Then verify dashboard and data freshness.
+3. Verify recovery after a planned VPS reboot. Do not reboot until hosted
+   PostgreSQL, Redis, and ClipEngine downtime has been scheduled.
 
 ## Approval gates
 
 Cutover was explicitly approved in this conversation. The final database is
-promoted and Linux jobs are enabled. The Windows API is stopped/Manual; keep its
-database and service configuration for rollback until the new public endpoint
-and Access policy pass verification. The Windows tunnel remains running only
-until the VPS connector is ready to start. Do not delete rollback copies, add
-firewall exposure, or incur cost.
+promoted, Linux jobs are enabled, and the VPS tunnel connector is active. The
+Windows API and connector are stopped/Manual; keep the Windows database and
+service configuration for rollback until the authenticated public API check
+passes. Do not delete rollback copies, add firewall exposure, or incur cost.
