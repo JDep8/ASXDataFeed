@@ -38,10 +38,6 @@ source of truth.
 
 - The production store is SQLite at `data/asx_real.db`, mounted persistently
   into the API and worker containers.
-- The promoted transfer snapshot passed SHA-256, row-count, and SQLite
-  integrity checks: `fd0497ba309c920778b30ebd483e9b4bbb22d04e6673aef413774e6518a159e0`,
-  10,177,051 end-of-day price rows, and 4,548 symbol rows. The entire SQLite
-  database was transferred; it was not sampled or down-converted.
 - The active database currently passes `PRAGMA quick_check=ok`; it contains
   10,177,051 end-of-day rows across 4,548 symbols, with stored dates from
   1958-01-31 through 2026-12-11.
@@ -52,18 +48,17 @@ source of truth.
   - `asxdatafeed-backup.timer`: Sunday at 05:00 Australia/Sydney.
 - Timer jobs use the same database and are configured as one-shot services to
   avoid overlapping copies. The first scheduled daily ingestion run completed
-  successfully on 2026-12-13 at 16:30 AEDT. During the final database cutover,
-  two worker runs briefly failed while the database file was being promoted;
-  the scheduled run at 16:57 AEDT succeeded after promotion completed. The
-  service result now reports success. Continue checking the worker timer and
-  logs after future deployments.
+  successfully on 2026-12-13 at 16:30 AEDT. Two worker runs briefly failed
+  with a database file-access error at 16:46 and 16:52 AEDT; the scheduled
+  run at 16:57 AEDT succeeded. The service result now reports success.
+  Continue checking the worker timer and logs after future deployments.
 
 ## Verification record
 
 - Repository tests: 32 passed. One Starlette/httpx deprecation warning was
   emitted by the installed test stack.
 - Ruff: all checks passed.
-- After database promotion, `/health`, `/v1/symbols`, `/v1/prices/BHP.AU/latest`,
+- On the VPS, `/health`, `/v1/symbols`, `/v1/prices/BHP.AU/latest`,
   bounded history, corporate actions, `/v1/returns/BHP.AU`, and
   `/v1/refresh-status` each returned HTTP 200 through the VPS API.
 - The API container is healthy and returns HTTP 200 on its loopback health
@@ -73,6 +68,9 @@ source of truth.
   check. Do not treat Cloudflare error 1010 from a scripted health request as
   an API result; Cloudflare returned it before the API authentication path was
   verified.
+- A public unauthenticated HTTPS request on 2026-12-13 verified DNS, TLS
+  certificate validation, and Cloudflare Access enforcement by returning
+  HTTP 403. This does not verify an authenticated API response.
 
 ## Health checks
 
