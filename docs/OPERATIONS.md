@@ -43,7 +43,7 @@ source of truth.
   1958-01-31 through 2026-12-11.
 - Linux systemd timers are enabled:
   - `asxdatafeed-worker.timer`: first run two minutes after boot, then every
-    five minutes after the prior run completes.
+    five minutes from the previous start, with up to 30 seconds of timer tolerance.
   - `asxdatafeed-market.timer`: daily at 16:30 Australia/Sydney.
   - `asxdatafeed-backup.timer`: Sunday at 05:00 Australia/Sydney.
 - Timer jobs use the same database and are configured as one-shot services to

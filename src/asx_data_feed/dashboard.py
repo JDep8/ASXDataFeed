@@ -149,7 +149,7 @@ def _status_row(label, state, tone, lines):
     )
 
 
-def _provider(store, key, label, max_age, worker_time):
+def _provider(store, key, label, max_age):
     checked, data = store.cached("provider_status", key)
     success = data.get("last_success") or (checked if data.get("ok") else 0)
     if key == "quova" and not success:
@@ -187,8 +187,10 @@ def _provider(store, key, label, max_age, worker_time):
                 min(due, retry) if retry is not None else due
             )
         else:
-            next_check = "Next worker check: " + _due(
-                worker_time + 300 if worker_time else 0
+            # EODHD is checked at worker startup. The timer uses OnUnitActiveSec,
+            # so the prior run's completion would overstate the next check time.
+            next_check = "Next check (estimate): " + _due(
+                checked + 300 if checked else 0
             )
     lines.extend(["Last success: " + _timestamp(success), next_check])
     return _status_row(label, state, tone, lines), _connection_light(
@@ -354,7 +356,7 @@ def render_dashboard(
             ("eodhd", "EODHD", 1200),
             ("quova", "Quova", 26 * 3600),
         ):
-            row, light = _provider(store, key, label, max_age, worker_time)
+            row, light = _provider(store, key, label, max_age)
             provider_html += row
             connection_lights += light
         source_rows, source_lights = _research_health(store)

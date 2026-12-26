@@ -167,3 +167,15 @@ def test_probe_failure_leaves_account_paused(store, monkeypatch):
     assert not quova.account_available(store, "test")
     page = render_dashboard(store, store.database.path)
     assert "ReadTimeout" in page and "private" not in page
+
+
+def test_dashboard_uses_check_time_instead_of_worker_completion(store, monkeypatch):
+    from asx_data_feed.dashboard import _timestamp
+
+    start = time.time()
+    monkeypatch.setattr(time, "time", lambda: start)
+    store.save("provider_status", "eodhd", {"ok": True})
+    monkeypatch.setattr(time, "time", lambda: start + 120)
+    store.save("worker", "local", {"ok": True})
+    page = render_dashboard(store, store.database.path)
+    assert "Next check (estimate): " + _timestamp(start + 300) in page
