@@ -13,6 +13,7 @@ from shutil import disk_usage
 from zoneinfo import ZoneInfo
 
 from .enrichment import SCHEDULE
+from .research_backup import current_backup
 from .warehouse import Warehouse
 
 SYDNEY = ZoneInfo("Australia/Sydney")
@@ -238,6 +239,17 @@ def _research_health(store: Warehouse) -> tuple[str, str]:
                     f"{failure['symbol']} - {failure['error'] or 'Request failed'}"
                 )
                 lines.append("Next retry: " + _due(failure["next_at"]))
+                if (
+                    active
+                    and active["state"] == "failed"
+                    and (backup := current_backup(store, name, symbol, checked))
+                ):
+                    summary = (
+                        backup["data"][0]["TIME_PERIOD"]
+                        if name == "abs"
+                        else f"{len(backup['data'])} matches in 30 days"
+                    )
+                    lines.append(f"Backup from {backup['provider']} - {summary}")
             elif checked and time.time() - checked <= max_age:
                 label_state, tone = "Connected", "ok"
             elif checked:

@@ -45,7 +45,8 @@ class EodhdProvider(MarketDataProvider):
 
     def _request(self, path: str, parameters: dict | None = None) -> object:
         if self.reserve_request and path != "user":
-            self.reserve_request(100 if path.startswith("eod-bulk-last-day/") else 1)
+            cost = 100 if path.startswith("eod-bulk-last-day/") else 1
+            self.reserve_request(5 if path == "news" else cost)
         query = urlencode(
             {
                 **(parameters or {}),

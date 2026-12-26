@@ -102,6 +102,23 @@ For database diagnostics run Python inside the API container as its normal
 UID. Even a read-only connection from a host account can create SQLite WAL
 and shared-memory files that the application cannot access.
 
+## Research backups
+
+After an HTTP 429 or 5xx from ABS or GDELT, the worker can save an
+independent backup once per symbol per 24 hours. The original error, last
+success and retry schedule remain visible. The research API includes the
+optional nested field `fallback` while the backup is younger than 24 hours
+and newer than the primary cache. A primary success supersedes it.
+
+* CPI uses the [RBA G1 table](https://www.rba.gov.au/statistics/tables/csv/g1-data.csv),
+  series GCPIAG. The worker checks the base, frequency, eight consecutive
+  quarters and agreement with overlapping cached ABS values.
+* News uses the [EODHD financial news feed](https://eodhd.com/financial-apis/stock-market-financial-news-api).
+  A single ticker lookup reserves five units of the existing daily allowance.
+  It returns at most 20 matching links for that listing in 30 UTC calendar
+  days, including today. Zero matches do not establish that the company
+  received no coverage. No article text is retained.
+
 ## Health checks
 
 Run these commands on the server:

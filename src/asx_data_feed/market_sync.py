@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import asx_reference, enrichment
+from . import asx_reference, enrichment, research_backup
 from .benchmarks import BENCHMARKS
 from .config import Settings
 from .ingestion import default_history_start
@@ -739,6 +739,7 @@ class MarketSync:
                 continue
             except (ProviderError, ValueError, KeyError, TypeError, IndexError) as exc:
                 self.store.finish(job, str(exc))
+                research_backup.refresh_backup(self, job, str(exc))
                 logger.warning(
                     "%s refresh for %s failed: %s", job["kind"], job["symbol"], exc
                 )

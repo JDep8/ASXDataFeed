@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 import httpx
 
-from . import public_data
+from . import public_data, research_backup
 from .providers import quova
 from .providers.eodhd import ProviderError
 from .warehouse import utc_stamp
@@ -67,6 +67,10 @@ def section(store, name, symbol, days=30, enabled=True):
         )
         if job["error"]:
             result.update(status=job["state"], message=job["error"])
+    if alternate := research_backup.current_backup(store, name, symbol, checked):
+        result["fallback"] = alternate
+        if result.get("status") == "ready":
+            result["status"] = "stale"
     return result
 
 
