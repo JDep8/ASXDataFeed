@@ -12,6 +12,7 @@ from pathlib import Path
 from shutil import disk_usage
 from zoneinfo import ZoneInfo
 
+from .enrichment import SCHEDULE
 from .warehouse import Warehouse
 
 SYDNEY = ZoneInfo("Australia/Sydney")
@@ -133,23 +134,66 @@ def _line(label: str, value: str) -> str:
     )
 
 
-def _provider(label: str, checked: float, data: dict, max_age: int) -> str:
-    state, tone, _ = _provider_state(checked, data, max_age)
-    note = data.get("error") or _timestamp(checked)
+def _due(timestamp):
     return (
-        f'<div class="list-row"><h3>{label}</h3>{_tag(state, tone)}</div>'
-        f'<p class="detail provider-note">{html.escape(note)}</p>'
+        _timestamp(timestamp) if timestamp > time.time() else "Due on next worker run"
     )
 
 
-def _provider_state(checked: float, data: dict, max_age: int) -> tuple[str, str, str]:
-    if not checked:
-        return "Awaiting check", "neutral", "No successful check recorded"
-    if not data.get("ok"):
-        return "Failed", "bad", data.get("error") or "Last check failed"
-    if time.time() - checked > max_age:
-        return "Overdue", "warn", f"Last successful check: {_timestamp(checked)}"
-    return "Connected", "ok", f"Last successful check: {_timestamp(checked)}"
+def _status_row(label, state, tone, lines):
+    return (
+        f'<div class="list-row"><h3>{html.escape(label)}</h3>{_tag(state, tone)}</div>'
+        + '<p class="detail provider-note">'
+        + "<br>".join(html.escape(line) for line in lines)
+        + "</p>"
+    )
+
+
+def _provider(store, key, label, max_age, worker_time):
+    checked, data = store.cached("provider_status", key)
+    success = data.get("last_success") or (checked if data.get("ok") else 0)
+    if key == "quova" and not success:
+        with store.database.connect() as conn:
+            success = conn.execute(
+                "SELECT max(checked_at) FROM sync_cache WHERE kind IN ('quova','quova_history')"
+            ).fetchone()[0]
+    lines = []
+    if data.get("paused"):
+        state, tone = "Paused", "warn"
+        lines.append(data["error"])
+        if data.get("probe_error"):
+            lines.append(data["probe_error"])
+        lines.append("Data requests suspended until account access returns.")
+        next_check = "Next free account check: " + _due(data["next_probe"])
+    else:
+        if data.get("recovering"):
+            state, tone = "Resuming", "warn"
+            lines.append("Account restored. Waiting for the first data check.")
+        elif not checked:
+            state, tone = "Awaiting check", "neutral"
+        elif not data.get("ok"):
+            state, tone = "Failed", "bad"
+            lines.append(data.get("error") or "Last check failed")
+        elif time.time() - checked > max_age:
+            state, tone = "Overdue", "warn"
+        else:
+            state, tone = "Connected", "ok"
+        if key == "quova":
+            with store.database.connect() as conn:
+                retry = conn.execute("""SELECT min(next_at) FROM sync_jobs WHERE kind='quova'
+                                    AND state IN ('pending','failed')""").fetchone()[0]
+            due = checked + 86400 if checked else 0
+            next_check = "Next refresh due: " + _due(
+                min(due, retry) if retry is not None else due
+            )
+        else:
+            next_check = "Next worker check: " + _due(
+                worker_time + 300 if worker_time else 0
+            )
+    lines.extend(["Last success: " + _timestamp(success), next_check])
+    return _status_row(label, state, tone, lines), _connection_light(
+        label, state, tone, " | ".join(lines)
+    )
 
 
 def _research_health(store: Warehouse) -> tuple[str, str]:
@@ -165,44 +209,55 @@ def _research_health(store: Warehouse) -> tuple[str, str]:
                     )
                 )
                 continue
-            clauses = []
-            params = []
-            for kind in kinds:
-                if kind.endswith(":%"):
-                    clauses.append("kind LIKE ?")
-                    params.append("research:" + kind[:-1] + "%")
-                else:
-                    clauses.append("kind=?")
-                    params.append("research:" + kind)
-            where = " OR ".join(clauses)
-            cache = conn.execute(
-                f"SELECT max(checked_at) AS checked, count(*) AS count FROM sync_cache WHERE {where}",
-                params,
-            ).fetchone()
-            failures = conn.execute(
-                f"SELECT count(*) FROM sync_jobs WHERE state='failed' AND ({where})",
-                params,
-            ).fetchone()[0]
-            checked = cache["checked"] or 0
+            name = kinds[0]
+            kind = "research:" + name
+            symbol, interval = SCHEDULE.get(name, (None, None))
+            checked = (
+                conn.execute(
+                    "SELECT max(checked_at) FROM sync_cache WHERE kind=? AND (? IS NULL OR symbol=?)",
+                    (kind, symbol, symbol),
+                ).fetchone()[0]
+                or 0
+            )
+            jobs = conn.execute(
+                """SELECT symbol,state,error,next_at FROM sync_jobs
+                   WHERE kind=? AND state!='done' ORDER BY next_at""",
+                (kind,),
+            ).fetchall()
+            failures = [job for job in jobs if job["state"] == "failed"]
+            active = next(
+                (j for j in jobs if symbol is None or j["symbol"] == symbol), None
+            )
+            lines = []
             if failures:
-                label_state, tone = f"{failures} failed", "bad"
+                label_state, tone = f"{len(failures)} failed", "bad"
+                failure = failures[0]
+                lines.append(
+                    f"{failure['symbol']} - {failure['error'] or 'Request failed'}"
+                )
+                lines.append("Next retry: " + _due(failure["next_at"]))
             elif checked and time.time() - checked <= max_age:
                 label_state, tone = "Connected", "ok"
             elif checked:
                 label_state, tone = "Overdue", "warn"
-            elif cache["count"]:
-                label_state, tone = "Checked", "ok"
             else:
                 label_state, tone = "Not checked", "neutral"
-            detail = f"Last check: {_timestamp(checked)} · {failures} failed jobs"
-            if failures:
-                detail += "; one or more requests failed"
-            lights.append(_connection_light(label, label_state, tone, detail))
-            state = _tag(label_state, tone)
-            rows.append(
-                f'<div class="list-row"><h3>{html.escape(label)}</h3>{state}</div>'
-                f'<p class="detail provider-note">Last check: {html.escape(_timestamp(checked))}</p>'
+            target = f" ({symbol})" if symbol and symbol != "AU" else ""
+            lines.append(f"Last success{target}: " + _timestamp(checked))
+            if active and active["state"] != "failed":
+                lines.append(
+                    "Refresh in progress"
+                    if active["state"] == "running"
+                    else "Next refresh: " + _due(active["next_at"])
+                )
+            elif interval and not active:
+                lines.append("Next refresh: " + _due(checked + interval))
+            elif not interval and not jobs:
+                lines.append("Refreshes on demand")
+            lights.append(
+                _connection_light(label, label_state, tone, " | ".join(lines))
             )
+            rows.append(_status_row(label, label_state, tone, lines))
     lights.append(
         _connection_light(
             "Shorted", "Not integrated", "neutral", "Not an active connection"
@@ -294,18 +349,15 @@ def render_dashboard(
             )
             + _metric("Free storage", f"{free:.1f} GiB", "On the database drive")
         )
-        provider_html = _provider(
-            "EODHD", *store.cached("provider_status", "eodhd"), 20 * 60
-        ) + _provider("Quova", *store.cached("provider_status", "quova"), 26 * 3600)
+        provider_html = ""
+        for key, label, max_age in (
+            ("eodhd", "EODHD", 1200),
+            ("quova", "Quova", 26 * 3600),
+        ):
+            row, light = _provider(store, key, label, max_age, worker_time)
+            provider_html += row
+            connection_lights += light
         source_rows, source_lights = _research_health(store)
-        eodhd_state = _provider_state(
-            *store.cached("provider_status", "eodhd"), 20 * 60
-        )
-        quova_state = _provider_state(
-            *store.cached("provider_status", "quova"), 26 * 3600
-        )
-        connection_lights += _connection_light("EODHD", *eodhd_state)
-        connection_lights += _connection_light("Quova", *quova_state)
         connection_lights += source_lights
         operation_html = (
             _line("Last full market refresh", _timestamp(refreshed))
@@ -325,7 +377,12 @@ def render_dashboard(
         quota_html = ""
         for name, label, limit, cycle in (
             ("eodhd", "EODHD", 100_000, "Daily · resets at 00:00 UTC"),
-            ("quova", "Quova", quova_limit, "Monthly · recorded by DailyBars"),
+            (
+                "quova",
+                "Quova",
+                quova_limit,
+                "Local monthly allowance including trial requests",
+            ),
         ):
             item = quotas.get(name)
             if item:
@@ -334,6 +391,12 @@ def render_dashboard(
                 )
             else:
                 quota_html += _line(label, "Awaiting usage data")
+        observed, usage = store.cached("quova_usage", "account")
+        if observed and isinstance(usage.get("remaining"), int):
+            quota_html += _line(
+                "Quova balance",
+                f"{usage['remaining']:,} left at {_timestamp(observed)}",
+            )
         queue = "".join(
             f"<div><b>{totals[state]:,}</b><small>{label}</small></div>"
             for state, label in zip(states, ("Pending", "Running", "Failed", "Done"))
@@ -355,13 +418,13 @@ def render_dashboard(
         sections = (
             '<div class="layout"><div class="stack">'
             f'<section class="panel"><h2>Provider health</h2>{provider_html}{operation_html}</section>'
-            f'<section class="panel"><h2>Research sources</h2><p class="detail provider-note">Latest stored source check; a failed source is isolated from other API sections.</p>{source_rows}</section>'
+            f'<section class="panel"><h2>Research sources</h2><p class="detail provider-note">Times are in Sydney. The worker runs about every five minutes and picks up checks once due.</p>{source_rows}</section>'
             '<section class="panel"><h2>Recent ASX sessions</h2>'
             '<p class="detail">Daily bars saved in each full market refresh</p>'
             f'<div class="chart">{"".join(chart) or "Awaiting first session"}</div></section>'
             '</div><div class="stack">'
             f'<section class="panel"><h2>API credits</h2>{quota_html}</section>'
-            f'<section class="panel"><h2>Background queue</h2><div class="queue">{queue}</div>{job_table}</section>'
+            f'<section class="panel"><h2>Background queue</h2><p class="detail">Counts reflect the last result for each job. Earlier failures remain until those jobs run successfully.</p><div class="queue">{queue}</div>{job_table}</section>'
             "</div></div>"
         )
     return (
@@ -373,8 +436,8 @@ def render_dashboard(
         '<form method="get"><button>Refresh dashboard</button></form></div></header>'
         f'<section class="connection-overview"><h2>Connections at a glance</h2>'
         f'<div class="connection-lights">{connection_lights}</div>'
-        '<p class="connection-legend">Green = recent successful check · amber = not checked, overdue or missing setup · red = failed. Status uses recorded checks, not a live probe.</p></section>'
+        '<p class="connection-legend">Green = recent successful check · amber = paused, overdue or missing setup · red = failed. Status uses recorded checks, not a live probe.</p></section>'
         f'<dl class="overview">{metrics}</dl>{sections}'
-        f"<footer>HOMESERVER · Sydney time · Viewed {_timestamp(now.timestamp())}</footer>"
+        f"<footer>DailyBars · Sydney time · Viewed {_timestamp(now.timestamp())}</footer>"
         "</main></body></html>"
     )

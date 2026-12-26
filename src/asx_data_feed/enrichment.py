@@ -11,6 +11,7 @@ from datetime import date, timedelta
 import httpx
 
 from . import public_data
+from .providers import quova
 from .providers.eodhd import ProviderError
 from .warehouse import utc_stamp
 
@@ -28,6 +29,27 @@ IMPORTS = (
     "issuer_metrics",
     "holdings",
 )
+
+
+# Independent checks use the existing cached listings. Other tickers remain on demand.
+# Refresh before the dashboard freshness threshold to allow time for retries.
+SCHEDULE = {
+    "news": ("BHP.AU", DAY),
+    "trials": ("CSL.AU", 6 * DAY),
+    "abs": ("AU", 6 * DAY),
+    "rba": ("AU", DAY),
+    "commodities": ("AU", 6 * DAY),
+}
+
+
+def schedule_research(store):
+    now = time.time()
+    for name, (symbol, interval) in SCHEDULE.items():
+        kind = "research:" + name
+        checked, _ = store.cached(kind, symbol)
+        if now >= checked + interval:
+            # enqueue preserves an existing retry deadline or running lease.
+            store.enqueue(kind, symbol)
 
 
 def section(store, name, symbol, days=30, enabled=True):
@@ -59,6 +81,8 @@ def read_json(url, *, params=None, headers=None, body=None):
             json=body,
             timeout=18,
         )
+        if url.startswith("https://api.quova.io/") and response.status_code == 402:
+            raise quova.AccountPaused(response.content)
         if (
             url.startswith("https://api.quova.io/")
             and response.status_code == 404
@@ -69,8 +93,10 @@ def read_json(url, *, params=None, headers=None, body=None):
         return response.json()
     except (httpx.HTTPError, ValueError) as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status:
+            raise ProviderError(public_data.http_reason(status)) from None
         raise ProviderError(
-            f"Research source unavailable ({status or 'network or JSON'})"
+            f"Research source unavailable ({type(exc).__name__})"
         ) from None
 
 
@@ -111,18 +137,24 @@ def refresh(sync, name, symbol, today):
             raise ProviderError("Quova key missing")
         # Leave a quarter of the configured pool for dividend updates.
         budget = sync.settings.quova_monthly_credits
-        store.reserve(
+        reserved_day = store.reserve(
             "quova",
             today.strftime("%Y-%m"),
             cost,
             budget if not cost else budget * 3 // 4,
             10,
         )
-        response = read_json(
-            "https://api.quova.io/v1/" + path,
-            params=params,
-            headers={"Authorization": "Bearer " + sync.settings.quova_api_key},
-        )
+        try:
+            response = read_json(
+                "https://api.quova.io/v1/" + path,
+                params=params,
+                headers={"Authorization": "Bearer " + sync.settings.quova_api_key},
+            )
+        except quova.AccountPaused as exc:
+            quova.pause(store, exc)
+            if cost:
+                store.release_quova_credits(today.strftime("%Y-%m"), reserved_day, cost)
+            raise
         if response.get("meta", {}).get("nextCursor"):
             raise ProviderError("Incomplete research response")
         rows = response["data"]
@@ -182,6 +214,8 @@ def refresh(sync, name, symbol, today):
                 "fields": "NCTId,BriefTitle,LeadSponsorName,Phase,OverallStatus,CompletionDate",
             },
         )
+        if not isinstance(data, dict) or not isinstance(data.get("studies"), list):
+            raise ProviderError("Unrecognised clinical trials response")
     elif name == "news":
         source = "https://www.gdeltproject.org/"
         if store.acquire("gdelt", 6) is None:
@@ -196,11 +230,11 @@ def refresh(sync, name, symbol, today):
                 "timespan": "1month",
             },
         )
-        data = (
-            response.get("articles", [])
-            if not response or "articles" in response
-            else None
-        )
+        if not isinstance(response, dict) or (
+            response and not isinstance(response.get("articles"), list)
+        ):
+            raise ProviderError("Unrecognised news response")
+        data = response.get("articles", [])
     elif name == "fx":
         source = "https://eodhd.com/"
         pair, day = symbol.split(":")

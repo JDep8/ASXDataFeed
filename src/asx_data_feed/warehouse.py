@@ -85,6 +85,22 @@ class Warehouse:
 
     def save(self, kind: str, symbol: str, data: dict) -> None:
         with self.database.connect() as conn:
+            if kind == "provider_status":
+                if data.get("ok"):
+                    data = {**data, "last_success": time.time()}
+                else:
+                    previous = conn.execute(
+                        "SELECT checked_at,payload FROM sync_cache WHERE kind=? AND symbol=?",
+                        (kind, symbol),
+                    ).fetchone()
+                    if previous:
+                        old = json.loads(previous["payload"])
+                        data = {
+                            **data,
+                            "last_success": previous["checked_at"]
+                            if old.get("ok")
+                            else old.get("last_success", 0),
+                        }
             conn.execute(
                 """INSERT INTO sync_cache VALUES (?,?,?,?)
                    ON CONFLICT(kind,symbol) DO UPDATE SET
@@ -198,6 +214,14 @@ class Warehouse:
                    WHERE j.state IN ('pending','running','failed') AND j.next_at<=?
                      AND (? IS NULL OR j.kind=?)
                      AND (? IS NULL OR j.kind<>?)
+                     AND NOT (
+                       (j.kind IN ('quova','quova_history','research:profiles',
+                        'research:corporate-actions','research:metrics','research:sessions','research:earnings')
+                        OR j.kind LIKE 'research:%:%')
+                       AND EXISTS (SELECT 1 FROM sync_cache WHERE kind='provider_status'
+                                   AND symbol='quova' AND (json_extract(payload,'$.paused')=1
+                                     OR json_extract(payload,'$.error')='Quova returned HTTP 402'))
+                     )
                    ORDER BY CASE WHEN j.kind='history' AND d.symbol IS NULL THEN 3
                                  WHEN j.kind IN ('quova','adjustments') THEN 0
                                  WHEN j.kind='history' THEN 1
@@ -221,6 +245,8 @@ class Warehouse:
             if error:
                 attempts = job["attempts"] + (not quota)
                 delay = 900 if quota else min(86400, 60 * 2 ** min(attempts, 10))
+                if error.startswith(("HTTP 429", "HTTP 503")):
+                    delay = max(delay, 1800 * 2 ** min(attempts - 1, 4))
                 conn.execute(
                     "UPDATE sync_jobs SET state=?,attempts=?,next_at=?,error=? WHERE id=?",
                     (

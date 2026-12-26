@@ -13,6 +13,7 @@ from .benchmarks import BENCHMARKS
 from .config import Settings
 from .ingestion import default_history_start
 from .models import EodBar
+from .providers import quova
 from .providers.eodhd import EodhdProvider, ProviderError
 from .providers.quova import fetch_announced_dividends
 from .warehouse import QuotaUnavailable, Warehouse, utc_stamp
@@ -453,6 +454,10 @@ class MarketSync:
                 identifiers=identifiers,
                 **({"start": date(1900, 1, 1)} if historical else {}),
             )
+        except quova.AccountPaused as exc:
+            quova.pause(self.store, exc)
+            self.store.release_quova_credits(period, reserved_day, len(symbols))
+            raise
         except ProviderError as exc:
             self.store.save(
                 "provider_status", "quova", {"ok": False, "error": str(exc)}
@@ -654,7 +659,11 @@ class MarketSync:
             self.refresh_market(now)
         except (ProviderError, QuotaUnavailable) as exc:
             logger.warning("Market refresh deferred: %s", exc)
-        if self.settings.quova_api_key:
+        enrichment.schedule_research(self.store)
+        available = self.settings.quova_api_key and quova.account_available(
+            self.store, self.settings.quova_api_key
+        )
+        if available:
             enrichment.section(self.store, "sessions", "AU", 7)
             checked, _ = self.store.cached("provider_status", "quova")
             if time.time() - checked > 86400:
@@ -688,7 +697,7 @@ class MarketSync:
             for kind in ("code_changes", "removals", "lic_report"):
                 if time.time() - self.store.cached(kind, "AU")[0] >= 86400:
                     self.store.enqueue(kind, "AU")
-        if self.settings.quova_api_key:
+        if available:
             with self.database.connect() as conn:
                 history_due = conn.execute("""
                     SELECT s.symbol FROM symbols s

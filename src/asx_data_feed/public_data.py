@@ -3,6 +3,7 @@
 import csv
 import io
 import re
+from http import HTTPStatus
 from zipfile import BadZipFile
 
 import httpx
@@ -17,6 +18,15 @@ URLS = {
     "ato": "https://data.gov.au/data/api/3/action/package_show?id=corporate-transparency",
     "emissions": "https://cer.gov.au/document/greenhouse-and-energy-information-registered-corporation-2024-25-0",
 }
+
+
+def http_reason(status):
+    phrase = (
+        HTTPStatus(status).phrase
+        if status in HTTPStatus._value2member_map_
+        else "Upstream error"
+    )
+    return f"HTTP {status} - {phrase}"
 
 
 def get(url):
@@ -93,8 +103,12 @@ def fetch(name):
             }
         finally:
             workbook.close()
+    except httpx.HTTPStatusError as exc:
+        raise ProviderError(http_reason(exc.response.status_code)) from None
     except (httpx.HTTPError, BadZipFile, StopIteration) as exc:
-        raise ProviderError("Public dataset unavailable or changed") from exc
+        raise ProviderError(
+            f"Public dataset unavailable ({type(exc).__name__})"
+        ) from None
 
 
 def entity_candidates(section, names):

@@ -82,6 +82,26 @@ source of truth.
   `data_failed` as a per-instrument source failure to retry later; this is a
   missing enrichment result for those symbols, not missing price history.
 
+## Scheduled source checks
+
+The five-minute worker checks the RBA and GDELT (BHP.AU) daily. It checks
+ABS, World Bank commodities and ClinicalTrials.gov (CSL.AU) every six days.
+These sample listings verify the two symbol-specific integrations. Other
+listings refresh on demand. Due times are relative to the last successful
+fetch, in Sydney time on the dashboard. A failed fetch preserves the cache.
+HTTP 429 and 503 retries start at 30 minutes and back off on repeated failure.
+
+A Quova billing rejection suspends dividend, history, calendar and financial
+jobs across worker restarts. The worker checks the free usage endpoint hourly
+during a hold and about every six hours otherwise. A successful account
+check with available credit reopens the queue. The dashboard distinguishes
+the observed balance from the local quota, which also uses a rolling guard.
+Only a successful dividend request restores the green provider indicator.
+
+For database diagnostics run Python inside the API container as its normal
+UID. Even a read-only connection from a host account can create SQLite WAL
+and shared-memory files that the application cannot access.
+
 ## Health checks
 
 Run these commands on the server:
