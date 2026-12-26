@@ -13,7 +13,7 @@ from shutil import disk_usage
 from zoneinfo import ZoneInfo
 
 from .enrichment import SCHEDULE
-from .research_backup import current_backup
+from .research_backup import DAY, current_backup
 from .warehouse import Warehouse
 
 SYDNEY = ZoneInfo("Australia/Sydney")
@@ -232,24 +232,39 @@ def _research_health(store: Warehouse) -> tuple[str, str]:
                 (j for j in jobs if symbol is None or j["symbol"] == symbol), None
             )
             lines = []
+            backup = (
+                current_backup(store, name, symbol, checked)
+                if active and active["state"] in ("failed", "running")
+                else None
+            )
+            if backup:
+                if name == "abs":
+                    summary = f"CPI through {backup['data'][0]['TIME_PERIOD']}"
+                else:
+                    n = len(backup["data"])
+                    summary = (
+                        f"{symbol} - {n} {'match' if n == 1 else 'matches'} in 30 days"
+                    )
+                saved = datetime.fromisoformat(backup["checked_at"]).timestamp()
+                lines.append(f"Backup from {backup['provider']} - {summary}")
+                lines.append("Backup checked: " + _timestamp(saved))
+                if backup.get("renewal_due"):
+                    lines.append(
+                        "Showing the previous CPI readings while renewal is due."
+                    )
+                else:
+                    lines.append("Backup renewal due if needed: " + _due(saved + DAY))
             if failures:
+                # One sample's backup cannot cover independent ticker failures.
                 label_state, tone = f"{len(failures)} failed", "bad"
                 failure = failures[0]
-                lines.append(
-                    f"{failure['symbol']} - {failure['error'] or 'Request failed'}"
-                )
+                if backup and failures == [active]:
+                    label_state, tone = f"{backup['provider']} backup", "warn"
+                source = label if failure["symbol"] == "AU" else failure["symbol"]
+                lines.append(f"{source} - {failure['error'] or 'Request failed'}")
                 lines.append("Next retry: " + _due(failure["next_at"]))
-                if (
-                    active
-                    and active["state"] == "failed"
-                    and (backup := current_backup(store, name, symbol, checked))
-                ):
-                    summary = (
-                        backup["data"][0]["TIME_PERIOD"]
-                        if name == "abs"
-                        else f"{len(backup['data'])} matches in 30 days"
-                    )
-                    lines.append(f"Backup from {backup['provider']} - {summary}")
+            elif backup:
+                label_state, tone = f"{backup['provider']} backup", "warn"
             elif checked and time.time() - checked <= max_age:
                 label_state, tone = "Connected", "ok"
             elif checked:
@@ -257,7 +272,8 @@ def _research_health(store: Warehouse) -> tuple[str, str]:
             else:
                 label_state, tone = "Not checked", "neutral"
             target = f" ({symbol})" if symbol and symbol != "AU" else ""
-            lines.append(f"Last success{target}: " + _timestamp(checked))
+            source_name = f"{label} " if backup else ""
+            lines.append(f"Last {source_name}success{target}: " + _timestamp(checked))
             if active and active["state"] != "failed":
                 lines.append(
                     "Refresh in progress"
@@ -450,7 +466,7 @@ def render_dashboard(
         '<form method="get"><button>Refresh dashboard</button></form></div></header>'
         f'<section class="connection-overview"><h2>Connections at a glance</h2>'
         f'<div class="connection-lights">{connection_lights}</div>'
-        '<p class="connection-legend">Green = recent successful check · amber = paused, overdue or missing setup · red = failed. Status uses recorded checks, not a live probe.</p></section>'
+        '<p class="connection-legend">Recorded checks · Green = connected · Amber = backup active or check needed · Red = unresolved failure. See Research sources for details.</p></section>'
         f'<dl class="overview">{metrics}</dl>{sections}'
         f"<footer>DailyBars · Sydney time · Viewed {_timestamp(now.timestamp())}</footer>"
         "</main></body></html>"

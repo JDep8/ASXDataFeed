@@ -659,7 +659,9 @@ class MarketSync:
             self.refresh_market(now)
         except (ProviderError, QuotaUnavailable) as exc:
             logger.warning("Market refresh deferred: %s", exc)
-        enrichment.schedule_research(self.store)
+        # A primary retry can be hours later than the daily backup renewal.
+        for waiting in enrichment.schedule_research(self.store):
+            research_backup.refresh_backup(self, waiting, waiting["error"] or "")
         available = self.settings.quova_api_key and quova.account_available(
             self.store, self.settings.quova_api_key
         )

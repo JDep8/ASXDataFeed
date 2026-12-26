@@ -43,13 +43,18 @@ SCHEDULE = {
 
 
 def schedule_research(store):
+    """Queue due checks and return scheduled jobs waiting for a primary retry."""
+    waiting = []
     now = time.time()
     for name, (symbol, interval) in SCHEDULE.items():
         kind = "research:" + name
         checked, _ = store.cached(kind, symbol)
         if now >= checked + interval:
             # enqueue preserves an existing retry deadline or running lease.
-            store.enqueue(kind, symbol)
+            job = store.enqueue(kind, symbol)
+            if job and job["state"] == "failed" and job["next_at"] > now:
+                waiting.append(job)
+    return waiting
 
 
 def section(store, name, symbol, days=30, enabled=True):

@@ -3,8 +3,10 @@
 import csv
 import io
 import re
+from datetime import datetime
 from http import HTTPStatus
 from zipfile import BadZipFile
+from zoneinfo import ZoneInfo
 
 import httpx
 from openpyxl import load_workbook
@@ -27,6 +29,31 @@ def http_reason(status):
         else "Upstream error"
     )
     return f"HTTP {status} - {phrase}"
+
+
+def _abs_website_notice(response):
+    """Extract only a well-formed, future Sydney restoration estimate from ABS."""
+    match = re.search(
+        r"ABS website is expected to be back online from\s+"
+        r"(\d{1,2}(?::\d{2})?[ap]m) (\d{1,2} [A-Za-z]+ \d{4}) (AE[DS]T)\b",
+        response.text[:65536],
+        re.IGNORECASE,
+    )
+    if not match:
+        return ""
+    clock, day, zone = match.groups()
+    fmt = "%d %B %Y %I:%M%p" if ":" in clock else "%d %B %Y %I%p"
+    try:
+        expected = datetime.strptime(f"{day} {clock}", fmt).replace(
+            tzinfo=ZoneInfo("Australia/Sydney")
+        )
+    except ValueError:
+        return ""
+    if expected.tzname() != zone.upper() or expected <= datetime.now(expected.tzinfo):
+        return ""
+    return expected.strftime(
+        ". ABS expects its website back from %d %b %Y at %H:%M %Z."
+    )
 
 
 def get(url):
@@ -104,7 +131,10 @@ def fetch(name):
         finally:
             workbook.close()
     except httpx.HTTPStatusError as exc:
-        raise ProviderError(http_reason(exc.response.status_code)) from None
+        reason = http_reason(exc.response.status_code)
+        if name == "abs" and exc.response.status_code == 503:
+            reason += _abs_website_notice(exc.response)
+        raise ProviderError(reason) from None
     except (httpx.HTTPError, BadZipFile, StopIteration) as exc:
         raise ProviderError(
             f"Public dataset unavailable ({type(exc).__name__})"

@@ -105,10 +105,22 @@ and shared-memory files that the application cannot access.
 ## Research backups
 
 After an HTTP 429 or 5xx from ABS or GDELT, the worker can save an
-independent backup once per symbol per 24 hours. The original error, last
-success and retry schedule remain visible. The research API includes the
-optional nested field `fallback` while the backup is younger than 24 hours
-and newer than the primary cache. A primary success supersedes it.
+independent backup once per symbol per 24 hours. While a scheduled primary
+check is waiting for its next retry, the worker also checks whether that
+backup needs renewal. This does not move the primary retry deadline.
+On-demand listings still refresh through their own research jobs.
+
+The dashboard shows an amber backup label while a valid backup covers the
+failed scheduled check. The primary error, last success and next retry stay
+visible. A separate uncovered failure stays red. A successful primary check
+restores green and supersedes the backup. The worker records the website
+restoration estimate when ABS supplies a recognised notice with a future
+Sydney date. The data API can recover at a different time.
+
+The research API exposes a newer backup as `fallback` for 24 hours. To cover
+the next five-minute worker run, validated quarterly CPI can remain visible
+for up to 15 additional minutes with `renewal_due` set to `true`. It then
+expires even if a renewal failed. News has no extra window.
 
 * CPI uses the [RBA G1 table](https://www.rba.gov.au/statistics/tables/csv/g1-data.csv),
   series GCPIAG. The worker checks the base, frequency, eight consecutive

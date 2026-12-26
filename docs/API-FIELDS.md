@@ -273,6 +273,15 @@ has `status` and may include `data`, `checked_at`, `job_id`,
 | `shorted` | Current status is `not_integrated`. |
 | `holdings_summary` | Present when holdings are available; summarizes covered weight, sector/country allocation, and optional comparison. |
 
+For `abs` and `news`, the top-level section status and data describe the
+primary source. Check for `section.fallback` even when `status` is `failed`.
+A fallback includes its own `provider`, `source`, `checked_at` and `data`.
+Display the backup source and timestamp when using these values. The RBA
+G1 backup includes quarterly `TIME_PERIOD` and `OBS_VALUE` pairs. If
+`renewal_due` is true, its daily check is due and the last readings are
+available for at most 15 more minutes. An empty EODHD article list means
+no matches for that ticker in the stated date range.
+
 `holdings_summary` can contain `covered_weight`, maps `sectors` and
 `countries`, `top_ten_weight`, optional `observed_overlap`,
 `comparison_covered_weight`, `compare`, and `comparison_date`. Weights are

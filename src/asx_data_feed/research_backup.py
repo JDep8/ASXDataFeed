@@ -13,6 +13,9 @@ from .warehouse import utc_stamp
 
 G1 = "https://www.rba.gov.au/statistics/tables/csv/g1-data.csv"
 DAY = 86400
+# Let the five-minute worker take over at the daily boundary without
+# withdrawing validated quarterly CPI during the handover.
+CPI_RENEWAL_GRACE = 15 * 60
 
 
 def cpi_from_g1(content, previous):
@@ -116,6 +119,9 @@ def refresh_backup(sync, job, error):
     name = kind.split(":")[1]
     store = sync.store
     try:
+        checked, _ = store.cached("fallback:" + name, symbol)
+        if checked and time.time() - checked < DAY:
+            return
         if store.acquire(f"backup:{name}:{symbol}", DAY) is None:
             return
         if name == "abs":
@@ -124,6 +130,13 @@ def refresh_backup(sync, job, error):
         else:
             result = news_from_eodhd(sync.provider, symbol, datetime.now(UTC).date())
         store.save("fallback:" + name, symbol, result)
+        logging.getLogger(__name__).info(
+            "Saved %s backup for %s %s (%d records)",
+            result["provider"],
+            kind,
+            symbol,
+            len(result["data"]),
+        )
     except Exception as exc:  # noqa: BLE001 - isolate errors and never log upstream details
         logging.getLogger(__name__).warning(
             "Backup for %s unavailable (%s)", kind, type(exc).__name__
@@ -134,6 +147,28 @@ def current_backup(store, name, symbol, primary_time):
     if name not in ("abs", "news"):
         return None
     checked, payload = store.cached("fallback:" + name, symbol)
-    if checked <= primary_time or time.time() - checked >= DAY:
+    age = time.time() - checked
+    grace = CPI_RENEWAL_GRACE if name == "abs" else 0
+    if checked <= primary_time or age < 0 or age >= DAY + grace:
+        return None
+    data = payload.get("data")
+    if not isinstance(data, list):
+        return None
+    if name == "abs":
+        if (
+            payload.get("provider") != "RBA G1"
+            or payload.get("series") != "GCPIAG"
+            or len(data) != 8
+            or any(
+                not isinstance(row, dict)
+                or not row.get("TIME_PERIOD")
+                or not row.get("OBS_VALUE")
+                for row in data
+            )
+        ):
+            return None
+        if age >= DAY:
+            payload = {**payload, "renewal_due": True}
+    elif payload.get("provider") != "EODHD" or payload.get("symbol") != symbol:
         return None
     return {"checked_at": utc_stamp(checked), **payload}
